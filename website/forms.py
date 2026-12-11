@@ -4,16 +4,25 @@ from django.utils import timezone
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from .models import Cita, ConfiguracionSistema, Usuario, Servicio, CitaServicio
 from .models import Servicio, Usuario, Disponibilidad, BloqueoHorario, ConfiguracionSistema
+from django.core.validators import RegexValidator
+
+
+validador_letras = RegexValidator(
+    regex=r'^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s]+$',
+    message='Este campo solo puede contener letras y espacios. No se permiten números ni caracteres especiales.'
+)
 
 class RegistroClienteForm(UserCreationForm):
     first_name = forms.CharField(
         label='Nombre',
         max_length=50,
+        validators=[validador_letras],
         widget=forms.TextInput(attrs={'class': 'form-input'}),
     )
     last_name = forms.CharField(
         label='Apellido',
         max_length=50,
+        validators=[validador_letras],
         widget=forms.TextInput(attrs={'class': 'form-input'}),
     )
     rut = forms.CharField(
@@ -179,6 +188,11 @@ class ServicioForm(forms.ModelForm):
             'duracion_minutos': forms.NumberInput(attrs={'class': 'form-input', 'min': 15, 'step': 15}),
             'precio_serv': forms.NumberInput(attrs={'class': 'form-input', 'min': 0, 'step': 1000}),
         }
+        error_messages = {
+            'nombre_serv': {
+                'unique': 'Ya existe un servicio con este nombre. Por favor, elige otro.',
+            }
+        }
 
 class ProfesionalForm(forms.ModelForm):
     password = forms.CharField(
@@ -194,9 +208,11 @@ class ProfesionalForm(forms.ModelForm):
         required=False,
         label="Servicios que ofrece este profesional"
     )
+    
     class Meta:
         model = Usuario
-        fields = ['username', 'first_name', 'last_name', 'email', 'telefono', 'rol']
+        # SE AGREGA 'servicios_asignados' AQUI
+        fields = ['username', 'first_name', 'last_name', 'email', 'telefono', 'rol', 'servicios_asignados']
         widgets = {
             'username': forms.TextInput(attrs={'class': 'form-input'}),
             'first_name': forms.TextInput(attrs={'class': 'form-input'}),
@@ -222,7 +238,7 @@ class ProfesionalForm(forms.ModelForm):
             user.set_unusable_password()
         if commit:
             user.save()
-            self.save_m2m()
+            self.save_m2m() # <-- IMPORTANTE: Guarda los servicios
         return user
 
 class DisponibilidadForm(forms.ModelForm):
