@@ -81,6 +81,10 @@ urlpatterns = [
 
     # --- Pagos ---
     path('gestion/pagos/', views.gestion_pagos, name='gestion_pagos'),
+    path('pago/exito/', views.pago_exito, name='pago_exito'),
+    path('pago/fallo/', views.pago_fallo, name='pago_fallo'),
+    path('pago/pendiente/', views.pago_pendiente, name='pago_pendiente'),
+    path('webhooks/mercadopago/', views.webhook_mercadopago, name='webhook_mercadopago'),
 
     # --- Configuración del sistema ---
     path('gestion/configuracion/', views.gestion_configuracion, name='gestion_configuracion'),
