@@ -28,3 +28,11 @@ Thumbs.db
 .pytest_cache/
 .coverage
 website\migrations\__pycache__\
+/RG_Beauty/__pycache__
+/RG_Beauty/__pycache__
+/RG_Beauty/__pycache__
+/website/migrations/__pycache__
+*.pyc
+/RG_Beauty/__pycache__
+/website/migrations/__pycache__
+/website/migrations/__pycache__
