@@ -3,6 +3,10 @@ env/
 venv/
 .env
 
+# Scripts de arranque local (CONTRASEÑAS)
+run_dev.bat
+run_dev.sh
+
 # Archivos multimedia subidos en pruebas
 media/
 
