@@ -26,10 +26,12 @@ SECRET_KEY = 'django-insecure-%7mb0o-1q8--g!87!i5lc$n+c$bzb2-o&@4d&ko_jy1memt9kt
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = ['localhost', '127.0.0.1', '.pinggy.net']
+ALLOWED_HOSTS = ['localhost', '127.0.0.1', '.pinggy.net', '.pinggy-free.link',]
 CSRF_TRUSTED_ORIGINS = [
     'https://paffs-201-246-94-85.free.pinggy.net', 
-    'https://jxnix-201-246-83-67.free.pinggy.net'
+    'https://jxnix-201-246-83-67.free.pinggy.net',
+    'https://ijvjl-201-246-83-67.free.pinggy.net',
+    'https://eozbu-201-246-83-67.run.pinggy-free.link',
 ]
 
 

@@ -36,6 +36,7 @@ from reportlab.lib import colors
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph
 from reportlab.lib.styles import getSampleStyleSheet
 
+import os
 import mercadopago
 from django.conf import settings
 import json
@@ -319,7 +320,7 @@ def reserva_paso5_procesar_pago(request):
                 sdk = mercadopago.SDK(settings.MERCADOPAGO_ACCESS_TOKEN)
                 
                 # IMPORTANTE: Cambia "tudominio.com" por tu URL de ngrok para pruebas
-                base_url = "http://127.0.0.1:8000/" 
+                base_url = os.getenv('BASE_URL')
 
                 preference_data = {
                     "items": [{
@@ -1122,12 +1123,43 @@ def descargar_reporte_pdf(request):
 # ==========================================
 @login_required
 def pago_exito(request):
-    """Mercado Pago redirige aquí tras un pago aprobado."""
-    cita_id = request.GET.get('external_reference')
-    if cita_id:
-        # Redirigimos a la pantalla de éxito que ya tienes
-        return redirect('reserva_paso6_exito', cita_id=cita_id)
-    messages.success(request, '¡Pago recibido! Tu reserva está siendo confirmada.')
+    # 1. Mercado Pago envía los datos en la URL (query params)
+    status = request.GET.get('status')
+    payment_id = request.GET.get('payment_id')
+    external_reference = request.GET.get('external_reference')
+
+    # 2. Si el pago está aprobado y tenemos el ID de la cita
+    if status == 'approved' and external_reference:
+        try:
+            cita = Cita.objects.get(pk=external_reference)
+            
+            # Solo actualizar si aún no está pagada (idempotencia)
+            if cita.estado_abono != 'pagado':
+                with transaction.atomic():
+                    cita.estado = 'confirmada'
+                    cita.estado_abono = 'pagado'
+                    cita.save()
+                    
+                    # Registrar el pago
+                    Pago.objects.get_or_create(
+                        transaccion_id=str(payment_id),
+                        defaults={
+                            'cita': cita,
+                            'cliente': cita.cliente,
+                            'monto': cita.monto_abono,
+                            'metodo_pago': 'mercadopago',
+                            'tipo_pago': 'abono',
+                            'estado': 'completado',
+                        }
+                    )
+                    despachar_notificacion_cita(cita)
+            return redirect('reserva_paso6_exito', cita_id=cita.id)
+        except Cita.DoesNotExist:
+            messages.error(request, 'No se encontró la cita asociada.')
+            return redirect('reserva_paso1')
+
+    # Si no está aprobado o falta información
+    messages.warning(request, 'El pago no fue aprobado o está pendiente.')
     return redirect('reserva_paso1')
 
 
