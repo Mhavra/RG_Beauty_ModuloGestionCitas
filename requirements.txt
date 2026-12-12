@@ -4,3 +4,4 @@ pymysql
 pillow
 openpyxl
 reportlab
+mercadopago

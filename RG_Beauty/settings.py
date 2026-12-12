@@ -142,3 +142,5 @@ DEFAULT_FROM_EMAIL = 'notificaciones@rgbeautyspa.cl'
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+
+MERCADOPAGO_ACCESS_TOKEN = os.getenv('MERCADOPAGO_ACCESS_TOKEN')

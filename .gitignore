@@ -1,1 +1,30 @@
-env
+# Entorno virtual y variables locales
+env/
+venv/
+.env
+
+# Archivos multimedia subidos en pruebas
+media/
+
+# Caché y compilados de Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+
+# Bases de datos locales y logs
+*.sqlite3
+*.log
+
+# Configuración local de editores (evita conflictos entre compañeros)
+.vscode/
+.idea/
+
+# Archivos temporales del sistema operativo
+.DS_Store
+Thumbs.db
+
+# Caché de pruebas
+.pytest_cache/
+.coverage
+website\migrations\__pycache__\
