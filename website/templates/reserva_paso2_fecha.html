@@ -6,28 +6,26 @@
     <div class="eyebrow">PASO 2</div>
     <h1>¿Con quién y cuándo?</h1>
     
-    <!-- Resumen visual del servicio -->
-    <div class="appointment-card" style="display:flex; align-items:center; gap:15px; padding: 15px; margin-bottom: 20px;">
+    <div class="appointment-card service-summary-card">
         {% if servicio.imagen %}
-            <img src="{{ servicio.imagen.url }}" alt="{{ servicio.nombre_serv }}" style="width: 70px; height: 70px; object-fit: cover; border-radius: 10px;" />
+            <img src="{{ servicio.imagen.url }}" alt="{{ servicio.nombre_serv }}" class="service-summary-img" />
         {% else %}
-            <img src="https://images.unsplash.com/photo-1470259078422-826894b933aa?auto=format&fit=crop&w=600&q=85" alt="{{ servicio.nombre_serv }}" style="width: 70px; height: 70px; object-fit: cover; border-radius: 10px;" />
+            <img src="https://images.unsplash.com/photo-1470259078422-826894b933aa?auto=format&fit=crop&w=600&q=85" alt="{{ servicio.nombre_serv }}" class="service-summary-img" />
         {% endif %}
         <div>
-            <small style="color: var(--muted); font-size: 11px; letter-spacing: 1px; text-transform: uppercase;">Servicio seleccionado</small>
-            <h3 style="margin: 0; font-size: 18px; color: var(--ink);">{{ servicio.nombre_serv }}</h3>
-            <p style="margin: 0; font-size: 13px; color: var(--muted);">{{ servicio.duracion_minutos }} min &middot; ${{ servicio.precio_serv|floatformat:"0" }}</p>
+            <small class="summary-label">Servicio seleccionado</small>
+            <h3 class="summary-title">{{ servicio.nombre_serv }}</h3>
+            <p class="summary-meta">{{ servicio.duracion_minutos }} min &middot; ${{ servicio.precio_serv|floatformat:"0" }}</p>
         </div>
     </div>
 
-    <!-- CONDICIONAL: Si hay profesionales disponibles mostramos el formulario -->
     {% if profesionales %}
         <form method="GET" action="" id="formPaso2">
             <div class="choice-label">Profesional</div>
             <div class="pro-grid">
                 {% for prof in profesionales %}
                 <label class="pro-card">
-                    <input type="radio" name="profesional_id" value="{{ prof.id }}" class="hidden-input" {% if forloop.first %}checked{% endif %}>
+                    <input type="radio" name="profesional_id" value="{{ prof.id }}" class="hidden-input" {% if forloop.first %}checked{% endif %} onchange="cambiarProfesional()">
                     <span class="avatar">{{ prof.first_name|first }}</span>
                     <span>
                         <strong>{{ prof.get_full_name|default:prof.username }}</strong>
@@ -38,64 +36,171 @@
                 {% endfor %}
             </div>
 
-            <div class="calendar-card">
-                <div class="calendar-head">
-                    <strong>Selecciona la fecha</strong>
-                </div>
-                <input type="date" id="fechaCita" name="fecha" value="" min="{{ fecha_minima }}" class="calendar-input-full" required>
+            <div id="aviso-disponibilidad" class="notice notice-hidden">
+                <strong>Días de atención:</strong> <span id="texto-dias"></span>
             </div>
 
-            <button type="button" onclick="irAPaso3()" class="btn btn-primary full">
+            <div class="calendar-card">
+                <div class="calendar-head calendar-nav-header">
+                    <button type="button" id="btnSemanaAnterior" onclick="moverSemana(-1)" class="btn-arrow">&#8592;</button>
+                    <strong id="tituloSemana">Próximos días</strong>
+                    <button type="button" id="btnSemanaSiguiente" onclick="moverSemana(1)" class="btn-arrow">&#8594;</button>
+                </div>
+                
+                <div id="grilla-fechas" class="time-grid"></div>
+                
+                <input type="hidden" id="fechaSeleccionada" name="fecha" value="" required>
+            </div>
+
+            <button type="button" onclick="irAPaso3()" class="btn btn-primary full" id="btnContinuar" disabled>
                 Ver Horarios Libres &rarr;
             </button>
         </form>
-
-    <!-- CONDICIONAL: Si NO hay profesionales, mostramos el aviso -->
     {% else %}
-        <div class="notice-warning" style="text-align: center; padding: 30px;">
+        <div class="notice-warning no-professionals-msg">
             <strong>No hay profesionales disponibles para este servicio actualmente.</strong><br><br>
-            Por favor, <a href="{% url 'reserva_paso1' %}" style="text-decoration: underline; font-weight: bold;">vuelve a seleccionar otro servicio</a> o contacta a la administración.
+            Por favor, <a href="{% url 'reserva_paso1' %}" class="link-underline">vuelve a seleccionar otro servicio</a> o contacta a la administración.
         </div>
     {% endif %}
 </section>
 
-<!-- EL SCRIPT SOLO SE EJECUTA SI HAY PROFESIONALES -->
 {% if profesionales %}
 <script>
     let servicioId = {{ servicio.id }};
+    const profesionalesData = {{ profesionales_json|safe }};
     
-    function irAPaso3() {
-        const inputFecha = document.getElementById('fechaCita');
-        const fecha = inputFecha.value;
-        const fechaMinima = inputFecha.min;
-        
-        if (!fecha) {
-            alert('Por favor selecciona una fecha');
-            return;
-        }
-        
-        if (fecha < fechaMinima) {
-            alert('Debes seleccionar una fecha a partir de mañana. No se permiten fechas pasadas ni el día de hoy.');
-            return;
+    const fechaMinimaStr = "{{ fecha_minima }}";
+    const fechaMinima = new Date(fechaMinimaStr + 'T00:00:00');
+    
+    const grillaFechas = document.getElementById('grilla-fechas');
+    const inputFecha = document.getElementById('fechaSeleccionada');
+    const btnContinuar = document.getElementById('btnContinuar');
+    const btnAnterior = document.getElementById('btnSemanaAnterior');
+    const tituloSemana = document.getElementById('tituloSemana');
+    const avisoDisponibilidad = document.getElementById('aviso-disponibilidad');
+    const textoDias = document.getElementById('texto-dias');
+
+    let offsetDias = 0;
+    const DIAS_POR_PAGINA = 14;
+
+    function cambiarProfesional() {
+        offsetDias = 0;
+        actualizarCalendario();
+    }
+
+    function moverSemana(direccion) {
+        offsetDias += direccion * DIAS_POR_PAGINA;
+        if (offsetDias < 0) offsetDias = 0;
+        actualizarCalendario();
+    }
+
+    function actualizarCalendario() {
+        const radioProf = document.querySelector('input[name="profesional_id"]:checked');
+        if (!radioProf) return;
+
+        const prof = profesionalesData.find(p => p.id == radioProf.value);
+        if (!prof) return;
+
+        if (prof.dias_js.length > 0) {
+            avisoDisponibilidad.classList.remove('notice-hidden');
+            textoDias.textContent = prof.dias_texto;
+        } else {
+            avisoDisponibilidad.classList.add('notice-hidden');
         }
 
+        btnAnterior.disabled = (offsetDias === 0);
+
+        grillaFechas.innerHTML = '';
+        inputFecha.value = '';
+        btnContinuar.disabled = true;
+
+        let fechaInicio = new Date(fechaMinima);
+        fechaInicio.setDate(fechaInicio.getDate() + offsetDias);
+        let fechaFin = new Date(fechaInicio);
+        fechaFin.setDate(fechaFin.getDate() + DIAS_POR_PAGINA - 1);
+
+        const meses = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+        tituloSemana.textContent = `${fechaInicio.getDate()} ${meses[fechaInicio.getMonth()]} - ${fechaFin.getDate()} ${meses[fechaFin.getMonth()]}`;
+
+        for (let i = 0; i < DIAS_POR_PAGINA; i++) {
+            let fechaActual = new Date(fechaInicio);
+            fechaActual.setDate(fechaActual.getDate() + i);
+            
+            let diaSemana = fechaActual.getDay();
+            
+            const year = fechaActual.getFullYear();
+            const month = String(fechaActual.getMonth() + 1).padStart(2, '0');
+            const day = String(fechaActual.getDate()).padStart(2, '0');
+            const fechaStr = `${year}-${month}-${day}`;
+
+            let trabajaEseDia = prof.dias_js.includes(diaSemana);
+            let estaBloqueado = prof.fechas_bloqueadas.includes(fechaStr);
+            let estaLleno = prof.fechas_llenas.includes(fechaStr);
+            
+            // EL DÍA ES DISPONIBLE SI: Trabaja ese día Y No está bloqueado Y No está lleno
+            let estaDisponible = trabajaEseDia && !estaBloqueado && !estaLleno;
+
+            let diasNombres = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+
+            let label = document.createElement('label');
+            let input = document.createElement('input');
+            
+            input.type = 'radio';
+            input.name = 'fecha_grilla';
+            input.className = 'hidden-input';
+            
+            if (estaDisponible) {
+                label.className = 'fecha-btn btn-disponible';
+                input.value = fechaStr;
+                
+                input.onchange = function() {
+                    document.querySelectorAll('.btn-disponible').forEach(b => b.classList.remove('seleccionado'));
+                    label.classList.add('seleccionado');
+                    inputFecha.value = fechaStr;
+                    btnContinuar.disabled = false;
+                };
+            } else {
+                label.className = 'fecha-btn btn-no-disponible';
+                input.disabled = true;
+                
+                if (estaBloqueado) {
+                    label.title = "Profesional no disponible este día (Bloqueo de horario)";
+                } else if (estaLleno) {
+                    label.title = "No hay horarios disponibles este día (Agenda llena)";
+                }
+            }
+
+            let spanContent = document.createElement('span');
+            spanContent.innerHTML = `<span>${diasNombres[diaSemana]}</span><br><strong>${fechaActual.getDate()} ${meses[fechaActual.getMonth()]}</strong>`;
+            label.appendChild(input);
+            label.appendChild(spanContent);
+            
+            grillaFechas.appendChild(label);
+        }
+    }
+
+    function irAPaso3() {
+        const fecha = inputFecha.value;
         const radioSeleccionado = document.querySelector('input[name="profesional_id"]:checked');
         
-        if (!radioSeleccionado) {
-            alert('Por favor selecciona un profesional.');
-            return;
-        }
-        
-        const profId = radioSeleccionado.value;
-        
-        if (!profId || profId === "") {
-            alert('Error: El ID del profesional está vacío.');
+        if (!fecha || !radioSeleccionado) {
+            alert('Por favor selecciona una fecha y un profesional.');
             return;
         }
 
-        window.location.href = `/reserva/paso3/${servicioId}/${profId}/?fecha=${fecha}`;
+        const prof = profesionalesData.find(p => p.id == radioSeleccionado.value);
+        if (prof.fechas_bloqueadas.includes(fecha) || prof.fechas_llenas.includes(fecha) || !prof.dias_js.includes(new Date(fecha + 'T00:00:00').getDay())) {
+            alert('La fecha seleccionada no está disponible. Por favor, elige otra.');
+            inputFecha.value = '';
+            btnContinuar.disabled = true;
+            actualizarCalendario();
+            return;
+        }
+        
+        window.location.href = `/reserva/paso3/${servicioId}/${radioSeleccionado.value}/?fecha=${fecha}`;
     }
+
+    document.addEventListener('DOMContentLoaded', actualizarCalendario);
 </script>
 {% endif %}
-
 {% endblock %}
