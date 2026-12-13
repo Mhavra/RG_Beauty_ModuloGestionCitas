@@ -30,9 +30,9 @@ SECRET_KEY = os.getenv('SECRET_KEY')
 DEBUG = True
 
 BASE_URL = os.getenv('BASE_URL')
+
 ALLOWED_HOSTS = ['localhost', '127.0.0.1', '.pinggy.net', '.pinggy-free.link',]
 CSRF_TRUSTED_ORIGINS = [
-    'https://paffs-201-246-94-85.free.pinggy.net', 
     os.getenv('BASE_URL'),
 ]
 
