@@ -617,3 +617,157 @@ footer { border-top: 1px solid var(--line); text-align: center; color: var(--mut
   border-radius: 12px;
   font-weight: 700;
 }
+
+/* ==========================================
+   PASO 2: CALENDARIO Y RESUMEN VISUAL
+   ========================================== */
+
+/* Tarjeta de resumen del servicio */
+.service-summary-card {
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    padding: 15px;
+    margin-bottom: 20px;
+}
+
+.service-summary-img {
+    width: 70px;
+    height: 70px;
+    object-fit: cover;
+    border-radius: 10px;
+}
+
+.summary-label {
+    color: var(--muted);
+    font-size: 11px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+}
+
+.summary-title {
+    margin: 0;
+    font-size: 18px;
+    color: var(--ink);
+}
+
+.summary-meta {
+    margin: 0;
+    font-size: 13px;
+    color: var(--muted);
+}
+
+/* Ocultar/mostrar el aviso de días */
+.notice-hidden {
+    display: none !important;
+}
+
+/* Cabecera del calendario con flechas */
+.calendar-nav-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 15px;
+}
+
+/* Botones de las flechas */
+.btn-arrow {
+    background: var(--white);
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    width: 35px;
+    height: 35px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    color: var(--ink);
+    font-size: 16px;
+    transition: all 0.2s;
+}
+
+.btn-arrow:hover:not(:disabled) {
+    background: var(--rose-wash);
+    border-color: var(--rose-deep);
+}
+
+.btn-arrow:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+}
+
+/* Grilla de fechas */
+#grilla-fechas {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(75px, 1fr));
+    gap: 10px;
+    width: 100%;
+    margin-bottom: 20px;
+}
+
+/* Estilos base de los botones de fecha */
+.fecha-btn {
+    padding: 10px 5px;
+    border-radius: 11px;
+    text-align: center;
+    font-family: 'DM Sans', sans-serif;
+    transition: all 0.2s ease;
+}
+
+.fecha-btn span {
+    font-size: 11px;
+    display: block;
+    margin-bottom: 2px;
+}
+
+.fecha-btn strong {
+    font-size: 14px;
+}
+
+/* Día DISPONIBLE */
+.btn-disponible {
+    background: var(--white);
+    border: 1px solid var(--line);
+    color: var(--ink);
+    cursor: pointer;
+}
+
+.btn-disponible:hover {
+    border-color: var(--rose-deep);
+    background: var(--rose-wash);
+}
+
+/* Día SELECCIONADO */
+.btn-disponible.seleccionado {
+    background: var(--rose);
+    border-color: var(--rose-deep);
+    font-weight: bold;
+}
+
+/* Día NO DISPONIBLE (Opaco) */
+.btn-no-disponible {
+    background: var(--canvas);
+    border: 1px dashed var(--line);
+    color: var(--muted);
+    cursor: not-allowed;
+    opacity: 0.4;
+}
+
+/* Botón Continuar deshabilitado */
+#btnContinuar:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+}
+
+/* Mensaje si no hay profesionales */
+.no-professionals-msg {
+    text-align: center;
+    padding: 30px;
+}
+
+.link-underline {
+    text-decoration: underline;
+    font-weight: bold;
+}

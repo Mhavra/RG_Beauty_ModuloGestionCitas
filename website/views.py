@@ -4,6 +4,8 @@ from django.contrib import messages
 
 # Create your views here.
 import datetime
+import json
+import mercadopago
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import login, logout, authenticate
 from django.contrib.auth.decorators import login_required
@@ -36,8 +38,6 @@ from reportlab.lib import colors
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph
 from reportlab.lib.styles import getSampleStyleSheet
 
-
-
 from .models import (
     Servicio, Usuario, Cita, CitaServicio, Pago, Disponibilidad, BloqueoHorario, ConfiguracionSistema
 )
@@ -63,12 +63,10 @@ def login_view(request):
         form = LoginForm() 
     return render(request, 'login.html', {'form': form}) 
 
-
 def logout_view(request): 
     logout(request) 
     return redirect('login') 
 
- 
 def registro_view(request): 
     if request.method == 'POST': 
         form = RegistroClienteForm(request.POST) 
@@ -180,18 +178,76 @@ def reserva_paso1_servicios(request):
 def reserva_paso2_fecha(request, servicio_id): 
     servicio = get_object_or_404(Servicio, pk=servicio_id) 
     
-    # Traemos a los profesionales que ofrecen el servicio
     profesionales = Usuario.objects.filter(
         rol__in=['admin', 'profesional'],
         servicios_asignados=servicio
     ).distinct()
     
+    dias_map = {'Domingo': 0, 'Lunes': 1, 'Martes': 2, 'Miercoles': 3, 'Jueves': 4, 'Viernes': 5, 'Sabado': 6}
+    dias_nombres_es = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
+    
     hoy = timezone.localdate()
+    fecha_limite = hoy + datetime.timedelta(days=60)
+    
+    profesionales_data = []
+    for prof in profesionales:
+        # 1. Días base en los que trabaja
+        disponibilidades = Disponibilidad.objects.filter(empleado=prof)
+        dias_disponibles_index = [dias_map[d.dia_semana] for d in disponibilidades]
+        dias_disponibles_index = list(set(dias_disponibles_index))
+        
+        # 2. Bloqueos de horario
+        bloqueos = BloqueoHorario.objects.filter(
+            empleado=prof,
+            fecha_inicio__lte=fecha_limite,
+            fecha_fin__gte=hoy
+        )
+        
+        fechas_bloqueadas = []
+        for b in bloqueos:
+            delta = b.fecha_fin - b.fecha_inicio
+            for i in range(delta.days + 1):
+                dia = b.fecha_inicio + datetime.timedelta(days=i)
+                if dia >= hoy:
+                    fechas_bloqueadas.append(dia.strftime('%Y-%m-%d'))
+
+        # 3. Revisar si hay días 100% ocupados (Llenos)
+        fechas_llenas = []
+        # Revisamos los próximos 60 días para ver cuáles están llenos
+        for i in range(60):
+            fecha_evaluar = hoy + datetime.timedelta(days=i)
+            # Si el profesional trabaja ese día y no es un bloqueo, verificamos sus horas
+            if dias_map.get(next((d[0] for d in Disponibilidad.DIAS_SEMANA if d[0] == fecha_evaluar.strftime('%A')), ''), -1) != -1:
+                pass # (La línea de arriba es un poco compleja, mejor hacemos la validación directa)
+            
+            # Convertimos el día de la semana al nombre en español
+            nombre_dia_es = dias_nombres_es[fecha_evaluar.weekday()] # weekday() devuelve 0 para Lunes, etc.
+            # Ajuste por si acaso: en Python weekday 0=Lunes, 6=Domingo.
+            # En nuestro sistema guardamos los nombres.
+            dia_semana_str = ['Lunes', 'Martes', 'Miercoles', 'Jueves', 'Viernes', 'Sabado', 'Domingo'][fecha_evaluar.weekday()]
+            
+            if dia_semana_str in [d.dia_semana for d in disponibilidades]:
+                # Si trabaja este día, calculamos sus horas libres
+                horarios = calcular_horarios_disponibles(servicio, prof, fecha_evaluar)
+                if len(horarios) == 0:
+                    # Si no hay horarios, el día está lleno
+                    fechas_llenas.append(fecha_evaluar.strftime('%Y-%m-%d'))
+        
+        profesionales_data.append({
+            'id': prof.id,
+            'nombre': prof.get_full_name() or prof.username,
+            'dias_js': dias_disponibles_index,
+            'dias_texto': ", ".join([dias_nombres_es[i] for i in sorted(dias_disponibles_index)]),
+            'fechas_bloqueadas': fechas_bloqueadas,
+            'fechas_llenas': fechas_llenas # <-- NUEVO: Enviamos los días llenos
+        })
+    
     fecha_minima = hoy + datetime.timedelta(days=1)
     
     return render(request, 'reserva_paso2_fecha.html', {
         'servicio': servicio, 
         'profesionales': profesionales,
+        'profesionales_json': json.dumps(profesionales_data),
         'fecha_minima': fecha_minima.strftime('%Y-%m-%d')
     })
 
@@ -268,16 +324,11 @@ def reserva_paso5_procesar_pago(request):
         servicio_id = request.POST.get('servicio_id') 
         empleado_id = request.POST.get('empleado_id') 
         fecha_hora_str = request.POST.get('fecha_hora')
-        monto_abono_raw = request.POST.get('monto_abono', '0') 
         metodo_pago = request.POST.get('metodo_pago', 'webpay') 
          
-        # VALIDACIÓN: Evitar que el sistema intente procesar "None"
         if not fecha_hora_str or fecha_hora_str == 'None':
             messages.error(request, 'Hubo un problema con la fecha. Por favor, selecciona tu horario nuevamente.')
             return redirect('reserva_paso3', servicio_id=servicio_id, empleado_id=empleado_id)
-
-        # Conversión segura de monto (reemplazo de coma por punto por locale es-cl)
-        monto_abono = Decimal(monto_abono_raw.replace(',', '.'))
 
         servicio = get_object_or_404(Servicio, pk=servicio_id)
         empleado = get_object_or_404(Usuario, pk=empleado_id)
@@ -286,12 +337,12 @@ def reserva_paso5_procesar_pago(request):
         fecha_hora = timezone.make_aware(fecha_hora_naive, timezone.get_current_timezone())
         fecha_obj = fecha_hora.date()
         
-        # VALIDACIÓN EXTRA: Verificar que el horario sigue libre
+        # Validar horario
         horarios_actuales = calcular_horarios_disponibles(servicio, empleado, fecha_obj)
         hora_solicitada = fecha_hora.strftime('%H:%M')
         
         if hora_solicitada not in horarios_actuales:
-            messages.error(request, 'Lo sentimos, el horario que seleccionaste ya fue reservado por otra persona. Por favor elige otro.')
+            messages.error(request, 'Lo sentimos, el horario ya fue reservado. Por favor elige otro.')
             url = reverse('reserva_paso3', kwargs={'servicio_id': servicio_id, 'empleado_id': empleado_id})
             return redirect(f'{url}?fecha={fecha_obj.isoformat()}')
          
@@ -302,68 +353,173 @@ def reserva_paso5_procesar_pago(request):
                 ).exists() 
                  
                 if cita_existente: 
-                    messages.error(request, 'El horario acaba de ser reservado por otra persona. Por favor elige otro.')
+                    messages.error(request, 'El horario acaba de ser reservado por otra persona.')
                     url = reverse('reserva_paso3', kwargs={'servicio_id': servicio_id, 'empleado_id': empleado_id})
                     return redirect(f'{url}?fecha={fecha_obj.isoformat()}')
 
-                # Recalcular monto por seguridad (evitar que el usuario lo manipule en el HTML)
                 config = ConfiguracionSistema.objects.first()
                 porcentaje = config.porcentaje_abono if config else Decimal('50.00')
                 monto_total = servicio.precio_serv
                 if config and config.permite_monto_fijo:
-                    monto_abono_calculado = config.monto_fijo_abono
+                    monto_abono = config.monto_fijo_abono
                 else:
-                    monto_abono_calculado = (monto_total * (porcentaje / Decimal('100')))
-                
-                # Usamos el calculado por seguridad, o el del POST si confías en el front (mejor usar el calculado)
-                monto_abono = monto_abono_calculado
-                 
+                    monto_abono = (monto_total * (porcentaje / Decimal('100')))
+
+                # CREAMOS LA CITA EN ESTADO PENDIENTE (Sin correo aún)
                 nueva_cita = Cita.objects.create( 
                     cliente=request.user, empleado_id=empleado_id, fecha_hora_cita=fecha_hora, 
-                    estado='confirmada', monto_abono=monto_abono, estado_abono='pagado' 
+                    estado='pendiente', monto_abono=monto_abono, estado_abono='pendiente' 
                 ) 
                 CitaServicio.objects.create(cita=nueva_cita, servicio=servicio) 
-                 
-                Pago.objects.create( 
-                    cita=nueva_cita, cliente=request.user, monto=monto_abono, 
-                    metodo_pago=metodo_pago, tipo_pago='abono', estado='completado', 
-                    transaccion_id=f"PAY-{nueva_cita.id}-{int(datetime.datetime.now().timestamp())}" 
-                ) 
-                 
-                despachar_notificacion_cita(nueva_cita) 
-                messages.success(request, '¡Tu reserva ha sido confirmada con éxito!')
-                return redirect('reserva_paso6_exito', cita_id=nueva_cita.id) 
+
+                # --- INTEGRACIÓN MERCADO PAGO ---
+                # Si en tu settings.py lo hardcodearon, usa settings.MERCADOPAGO_ACCESS_TOKEN
+                mp = mercadopago.SDK(settings.MERCADOPAGO_ACCESS_TOKEN)
+                
+                # IMPORTANTE: Mercado Pago no permite redirigir a localhost (127.0.0.1).
+                # Para pruebas locales, debes usar ngrok o una URL pública.
+                # Si no tienes ngrok, puedes usar https://www.google.com temporalmente.
+                # Reemplaza esto con tu URL de ngrok cuando la tengas.
+                base_url = "https://www.google.com" 
+
+                preference_data = {
+                    "items": [
+                        {
+                            "title": f"Abono - {servicio.nombre_serv}",
+                            "quantity": 1,
+                            "unit_price": float(monto_abono),
+                            "currency_id": "CLP"
+                        }
+                    ],
+                    "payer": {
+                        "email": request.user.email
+                    },
+                    "back_urls": {
+                        "success": f"{base_url}/reserva/exito/{nueva_cita.id}/",
+                        "failure": f"{base_url}/reserva/paso1/",
+                        "pending": f"{base_url}/reserva/paso1/"
+                    },
+                    "external_reference": str(nueva_cita.id)
+                }
+                
+                # Si estás en localhost y usas una URL externa, 
+                # quita el auto_return porque Mercado Pago exige que sea la misma URL.
+                # preference_data["auto_return"] = "approved" 
+
+                preference_response = mp.preference().create(preference_data)
+                preference = preference_response["response"]
+                
+                print("RESPUESTA MP:", preference) # Para debug
+
+                if "sandbox_init_point" in preference:
+                    return redirect(preference["sandbox_init_point"])
+                elif "init_point" in preference:
+                    return redirect(preference["init_point"])
+                else:
+                    messages.error(request, "No se pudo generar el link de pago.")
+                    return redirect('reserva_paso1')
                  
         except Exception as e: 
-            messages.error(request, f'Ocurrió un error al procesar tu pago: {str(e)}')
+            print(f"ERROR MP: {e}")
+            messages.error(request, f'Ocurrió un error al conectar con Mercado Pago: {str(e)}')
             return redirect('reserva_paso1')
+            
+    return redirect('reserva_paso1')
+
 @login_required
 def reserva_paso6_exito(request, cita_id): 
     cita = get_object_or_404(Cita, pk=cita_id) 
     return render(request, 'reserva_paso6_exito.html', {'cita': cita}) 
 
 
-def despachar_notificacion_cita(cita): 
-    intento_whatsapp_exitoso = False 
-    log_evento = {'timestamp': datetime.datetime.now().isoformat(), 'canal': 'WhatsApp Business API', 'estado': 'Fallido'} 
-     
-    if not intento_whatsapp_exitoso: 
-        try: 
-            send_mail( 
-                subject=f"Confirmación de Reserva #{cita.id} - RG Beauty Spa", 
-                message=f"Hola {cita.cliente.first_name}, tu cita para el {cita.fecha_hora_cita.strftime('%d/%m/%Y a las %H:%M')} hrs ha sido confirmada.", 
-                from_email=settings.DEFAULT_FROM_EMAIL, 
-                recipient_list=[cita.cliente.email], 
-                fail_silently=False, 
-            ) 
-            log_evento['canal_respaldo'] = 'Correo SMTP' 
-            log_evento['estado_respaldo'] = 'Enviado Exitosamente' 
-        except Exception as e: 
-            log_evento['error_smtp'] = str(e) 
-             
-    cita.historial_notificaciones.append(log_evento) 
-    cita.save() 
- 
+def despachar_notificacion_cita(cita):
+    """
+    Envía la confirmación de la cita al cliente, y envía una copia 
+    al salón y al profesional.
+    """
+    from django.core.mail import send_mail
+    from django.conf import settings
+    from django.utils import timezone
+
+    asunto = f"Confirmación de Reserva #RGB-{cita.id} - RG Beauty Spa"
+    
+    cuerpo = (
+        f"Hola {cita.cliente.first_name or cita.cliente.username},\n\n"
+        f"Tu cita ha sido confirmada con éxito.\n\n"
+        f"Detalles de tu reserva:\n"
+        f"  - Número de reserva: #RGB-{cita.id}\n"
+        f"  - Profesional: {cita.empleado.get_full_name() or cita.empleado.username}\n"
+        f"  - Fecha y hora: {timezone.localtime(cita.fecha_hora_cita).strftime('%d/%m/%Y a las %H:%M')} hrs\n"
+        f"  - Abono pagado: ${cita.monto_abono:,.0f} CLP\n\n"
+        f"¡Te esperamos!\n"
+        f"RG Beauty Spa - Copiapó, Chile"
+    )
+
+    log_evento = {
+        'timestamp': timezone.now().isoformat(),
+        'canal': 'Correo SMTP',
+        'estado': 'Pendiente',
+    }
+
+    if not cita.cliente.email:
+        log_evento['estado'] = 'Fallido'
+        log_evento['error'] = 'El cliente no tiene correo registrado.'
+        cita.historial_notificaciones.append(log_evento)
+        cita.save(update_fields=['historial_notificaciones'])
+        print(f"[NOTIF] Cita #{cita.id}: cliente sin email.")
+        return
+
+    # 1. Enviar al cliente
+    try:
+        send_mail(
+            subject=asunto,
+            message=cuerpo,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[cita.cliente.email],
+            fail_silently=False,
+        )
+        print(f"[NOTIF] Cita #{cita.id}: correo enviado al CLIENTE ({cita.cliente.email}).")
+        log_evento['cliente'] = 'Enviado'
+    except Exception as e:
+        print(f"[ERROR NOTIF] Falló envío al CLIENTE: {e}")
+        log_evento['cliente'] = f'Fallido: {e}'
+
+    # 2. Enviar copia al Salón (EMAIL_HOST_USER)
+    email_salon = settings.EMAIL_HOST_USER
+    if email_salon and email_salon != cita.cliente.email:
+        try:
+            send_mail(
+                subject=f"🔔 NUEVA RESERVA #{cita.id} - {cita.cliente.get_full_name()}",
+                message=f"Se ha registrado una nueva reserva.\n\nCliente: {cita.cliente.get_full_name()}\nFecha: {timezone.localtime(cita.fecha_hora_cita).strftime('%d/%m/%Y %H:%M')}\nProfesional: {cita.empleado.get_full_name()}",
+                from_email=settings.DEFAULT_FROM_EMAIL,
+                recipient_list=[email_salon],
+                fail_silently=False,
+            )
+            print(f"[NOTIF] Cita #{cita.id}: correo enviado al SALÓN ({email_salon}).")
+            log_evento['salon'] = 'Enviado'
+        except Exception as e:
+            print(f"[ERROR NOTIF] Falló envío al SALÓN: {e}")
+            log_evento['salon'] = f'Fallido: {e}'
+
+    # 3. Enviar copia al Profesional (si tiene correo)
+    if cita.empleado.email and cita.empleado.email != cita.cliente.email and cita.empleado.email != email_salon:
+        try:
+            send_mail(
+                subject=f"🔔 NUEVA RESERVA #{cita.id} - {cita.cliente.get_full_name()}",
+                message=f"Tienes una nueva reserva.\n\nCliente: {cita.cliente.get_full_name()} (Tel: {cita.cliente.telefono})\nFecha: {timezone.localtime(cita.fecha_hora_cita).strftime('%d/%m/%Y %H:%M')}",
+                from_email=settings.DEFAULT_FROM_EMAIL,
+                recipient_list=[cita.empleado.email],
+                fail_silently=False,
+            )
+            print(f"[NOTIF] Cita #{cita.id}: correo enviado al PROFESIONAL ({cita.empleado.email}).")
+            log_evento['profesional'] = 'Enviado'
+        except Exception as e:
+            print(f"[ERROR NOTIF] Falló envío al PROFESIONAL: {e}")
+            log_evento['profesional'] = f'Fallido: {e}'
+
+    cita.historial_notificaciones.append(log_evento)
+    cita.save(update_fields=['historial_notificaciones'])
+
 @login_required
 def admin_cambiar_estado(request, pk):
     if not (request.user.is_superuser or request.user.rol in ['admin', 'profesional']):
