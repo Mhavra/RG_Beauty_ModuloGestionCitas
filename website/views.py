@@ -45,6 +45,8 @@ import json
 from django.views.decorators.csrf import csrf_exempt
 from django.http import HttpResponse
 from mercadopago.webhook import WebhookSignatureValidator, InvalidWebhookSignatureError
+from transbank.webpay.webpay_plus.transaction import Transaction
+from transbank.common.integration_type import IntegrationType
 
 from .models import (
     Servicio, Usuario, Cita, CitaServicio, Pago, Disponibilidad, BloqueoHorario, ConfiguracionSistema
@@ -393,7 +395,7 @@ def reserva_paso5_procesar_pago(request):
                 
                 # IMPORTANTE: Cambia "tudominio.com" por tu URL de ngrok para pruebas
                 #base_url = os.getenv('BASE_URL')
-                base_url = "https://ingzc-201-246-83-67.run.pinggy-free.link"
+                base_url = settings.BASE_URL
 
                 preference_data = {
                     "items": [{

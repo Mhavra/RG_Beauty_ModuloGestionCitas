@@ -12,6 +12,9 @@ https://docs.djangoproject.com/en/5.1/ref/settings/
 
 from pathlib import Path
 import os
+from dotenv import load_dotenv 
+
+load_dotenv()
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -21,17 +24,16 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/5.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-%7mb0o-1q8--g!87!i5lc$n+c$bzb2-o&@4d&ko_jy1memt9kt'
+SECRET_KEY = os.getenv('SECRET_KEY')
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
+BASE_URL = os.getenv('BASE_URL')
 ALLOWED_HOSTS = ['localhost', '127.0.0.1', '.pinggy.net', '.pinggy-free.link',]
 CSRF_TRUSTED_ORIGINS = [
     'https://paffs-201-246-94-85.free.pinggy.net', 
-    'https://jxnix-201-246-83-67.free.pinggy.net',
-    'https://ijvjl-201-246-83-67.free.pinggy.net',
-    'https://ingzc-201-246-83-67.run.pinggy-free.link',
+    os.getenv('BASE_URL'),
 ]
 
 
@@ -84,11 +86,11 @@ WSGI_APPLICATION = 'RG_Beauty.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.mysql',
-        'NAME': 'rg_beauty_DB',
-        'USER': 'root',
-        'PASSWORD': '123456',
-        'HOST': 'localhost',
-        'PORT': '3306'
+        'NAME': os.getenv('DB_NAME'),
+        'USER': os.getenv('DB_USER'),
+        'PASSWORD': os.getenv('DB_PASSWORD'),
+        'HOST': os.getenv('DB_HOST'),
+        'PORT': os.getenv('DB_PORT'),
     }
 }
 
@@ -158,5 +160,5 @@ EMAIL_TIMEOUT = 1
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 
-MERCADOPAGO_ACCESS_TOKEN="MERCADOPAGO_ACCESS_TOKEN"
+MERCADOPAGO_ACCESS_TOKEN = os.getenv('MERCADOPAGO_ACCESS_TOKEN')
 MP_WEBHOOK_SECRET = os.getenv('MP_WEBHOOK_SECRET')
