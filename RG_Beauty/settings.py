@@ -31,7 +31,7 @@ CSRF_TRUSTED_ORIGINS = [
     'https://paffs-201-246-94-85.free.pinggy.net', 
     'https://jxnix-201-246-83-67.free.pinggy.net',
     'https://ijvjl-201-246-83-67.free.pinggy.net',
-    'https://eozbu-201-246-83-67.run.pinggy-free.link',
+    'https://ingzc-201-246-83-67.run.pinggy-free.link',
 ]
 
 

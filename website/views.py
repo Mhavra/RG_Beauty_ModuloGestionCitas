@@ -320,7 +320,8 @@ def reserva_paso5_procesar_pago(request):
                 sdk = mercadopago.SDK(settings.MERCADOPAGO_ACCESS_TOKEN)
                 
                 # IMPORTANTE: Cambia "tudominio.com" por tu URL de ngrok para pruebas
-                base_url = os.getenv('BASE_URL')
+                #base_url = os.getenv('BASE_URL')
+                base_url = "https://ingzc-201-246-83-67.run.pinggy-free.link"
 
                 preference_data = {
                     "items": [{
