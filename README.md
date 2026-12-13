@@ -57,8 +57,11 @@ pip install -r requirements.txt
 python manage.py migrate
 python manage.py runserver
 ```
-
-
+## Entorno de pruebas
+(el url que de se remplaza en .env)
+```bash
+python tunel_pinggy.py  
+```
 
 Configurar la base de datos en RG_Beauty/settings.py (usuario, contraseña y nombre de la BD en MySQL).
 
