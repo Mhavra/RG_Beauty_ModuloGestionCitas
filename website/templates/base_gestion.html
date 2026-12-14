@@ -22,28 +22,31 @@
             <a href="{% url 'admin_dashboard' %}" class="admin-nav-link {% if request.resolver_match.url_name == 'admin_dashboard' %}active{% endif %}">
                 📊 <span>Dashboard</span>
             </a>
-            <a href="{% url 'gestion_citas' %}" class="admin-nav-link {% if 'gestion_cita' in request.resolver_match.url_name %}active{% endif %}">
+            <a href="{% url 'gestion_citas' %}" class="admin-nav-link {% if request.resolver_match.url_name == 'gestion_citas' %}active{% endif %}">
                 📅 <span>Citas</span>
             </a>
 
             <!-- SOLO ADMIN O SUPERUSER VEN ESTAS OPCIONES -->
             {% if request.user.rol == 'admin' or request.user.is_superuser %}
-                <a href="{% url 'gestion_servicios' %}" class="admin-nav-link {% if 'gestion_servicio' in request.resolver_match.url_name %}active{% endif %}">
+                <a href="{% url 'gestion_servicios' %}" class="admin-nav-link {% if request.resolver_match.url_name == 'gestion_servicios' %}active{% endif %}">
                     💅 <span>Servicios</span>
                 </a>
-                <a href="{% url 'gestion_profesionales' %}" class="admin-nav-link {% if 'gestion_profesional' in request.resolver_match.url_name %}active{% endif %}">
+                <a href="{% url 'gestion_profesionales' %}" class="admin-nav-link {% if request.resolver_match.url_name == 'gestion_profesionales' %}active{% endif %}">
                     👩 <span>Profesionales</span>
                 </a>
-                <a href="{% url 'gestion_disponibilidad' %}" class="admin-nav-link {% if 'gestion_disponibilidad' in request.resolver_match.url_name %}active{% endif %}">
+                <a href="{% url 'gestion_disponibilidad' %}" class="admin-nav-link {% if request.resolver_match.url_name == 'gestion_disponibilidad' %}active{% endif %}">
                     🕐 <span>Disponibilidad</span>
                 </a>
-                <a href="{% url 'gestion_bloqueos' %}" class="admin-nav-link {% if 'gestion_bloqueo' in request.resolver_match.url_name %}active{% endif %}">
+                <a href="{% url 'gestion_bloqueos' %}" class="admin-nav-link {% if request.resolver_match.url_name == 'gestion_bloqueos' %}active{% endif %}">
                     🚫 <span>Bloqueos</span>
                 </a>
-                <a href="{% url 'gestion_pagos' %}" class="admin-nav-link {% if 'gestion_pago' in request.resolver_match.url_name %}active{% endif %}">
+                <a href="{% url 'gestion_pagos' %}" class="admin-nav-link {% if request.resolver_match.url_name == 'gestion_pagos' %}active{% endif %}">
                     💰 <span>Pagos</span>
                 </a>
-                <a href="{% url 'gestion_configuracion' %}" class="admin-nav-link {% if 'gestion_configuracion' in request.resolver_match.url_name %}active{% endif %}">
+                <a href="{% url 'gestion_pagos_completados' %}" class="admin-nav-link {% if request.resolver_match.url_name == 'gestion_pagos_completados' %}active{% endif %}">
+                    💳 <span>Pagos y Saldos</span>
+                </a>
+                <a href="{% url 'gestion_configuracion' %}" class="admin-nav-link {% if request.resolver_match.url_name == 'gestion_configuracion' %}active{% endif %}">
                     ⚙️ <span>Configuración</span>
                 </a>
             {% endif %}

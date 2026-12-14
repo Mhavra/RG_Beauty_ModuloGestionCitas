@@ -92,8 +92,14 @@ urlpatterns = [
     path('api/datos-grafico/', views.api_datos_grafico, name='api_datos_grafico'),
 
     path('gestion/descargar/excel/', views.descargar_reporte_excel, name='descargar_reporte_excel'),
-path('gestion/descargar/pdf/', views.descargar_reporte_pdf, name='descargar_reporte_pdf'),
-]
+    path('gestion/descargar/pdf/', views.descargar_reporte_pdf, name='descargar_reporte_pdf'),
+
+    # --- Pagos ---
+    path('gestion/pagos/', views.gestion_pagos, name='gestion_pagos'),
+    # NUEVAS RUTAS
+    path('gestion/pagos-completados/', views.gestion_pagos_completados, name='gestion_pagos_completados'),
+    path('gestion/pagos-completados/<int:cita_id>/saldo/', views.registrar_pago_saldo, name='registrar_pago_saldo'),
+]    
 
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

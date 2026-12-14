@@ -395,7 +395,7 @@ def reserva_paso5_procesar_pago(request):
                 
                 # IMPORTANTE: Cambia "tudominio.com" por tu URL de ngrok para pruebas
                 #base_url = os.getenv('BASE_URL')
-                base_url = settings.BASE_URL
+                base_url = ""
 
                 preference_data = {
                     "items": [{
@@ -583,7 +583,7 @@ def mis_citas(request):
         Cita.objects
         .filter(cliente=request.user)
         .select_related('empleado')
-        .prefetch_related('servicios')
+        .prefetch_related('servicios', 'pagos') # Agregamos 'pagos' para calcular
         .order_by('-fecha_hora_cita')
     )
 
@@ -601,6 +601,18 @@ def mis_citas(request):
 
     paginator = Paginator(qs, 5)
     page_obj = paginator.get_page(request.GET.get('page'))
+
+    # --- NUEVO: Calcular el saldo de cada cita ---
+    for cita in page_obj:
+        total_servicios = sum(s.precio_serv for s in cita.servicios.all())
+        
+        # Sumamos todos los pagos completados (abono + saldo si los hay)
+        total_pagado = sum(p.monto for p in cita.pagos.all() if p.estado == 'completado')
+        
+        cita.total_servicios = total_servicios
+        cita.total_pagado = total_pagado
+        cita.saldo_pendiente = total_servicios - total_pagado
+    # -----------------------------------------------
 
     params = request.GET.copy()
     params.pop('page', None)
@@ -1381,3 +1393,67 @@ def webhook_mercadopago(request):
                 pass
 
     return HttpResponse(status=200)  # OK para que MP no reintente
+
+@login_required
+def gestion_pagos_completados(request):
+    """
+    Vista para el administrador: Muestra las citas y permite registrar el pago del saldo.
+    """
+    if not (request.user.is_superuser or request.user.rol == 'admin'):
+        messages.error(request, 'No tienes permiso para acceder a esta sección.')
+        return redirect('admin_dashboard')
+
+    # Mostramos citas confirmadas o completadas que tengan abono pagado
+    citas = Cita.objects.filter(
+        estado__in=['confirmada', 'completada'],
+        estado_abono='pagado'
+    ).select_related('cliente', 'empleado').prefetch_related('servicios').order_by('-fecha_hora_cita')
+
+    # Calculamos el saldo pendiente para cada cita
+    for cita in citas:
+        total_servicios = sum([s.precio_serv for s in cita.servicios.all()])
+        total_pagado = sum([p.monto for p in cita.pagos.filter(estado='completado')])
+        cita.saldo_pendiente = total_servicios - total_pagado
+
+    return render(request, 'gestion/pagos_completados.html', {
+        'citas': citas,
+        'config': ConfiguracionSistema.objects.first(),
+    })
+
+
+@login_required
+def registrar_pago_saldo(request, cita_id):
+    """
+    Procesa el pago del saldo restante en el local.
+    """
+    if not (request.user.is_superuser or request.user.rol == 'admin'):
+        return redirect('admin_dashboard')
+
+    cita = get_object_or_404(Cita, pk=cita_id)
+    
+    if request.method == 'POST':
+        metodo_pago = request.POST.get('metodo_pago', 'efectivo')
+        
+        # Calcular saldo real
+        total_servicios = sum([s.precio_serv for s in cita.servicios.all()])
+        total_pagado = sum([p.monto for p in cita.pagos.filter(estado='completado')])
+        saldo = total_servicios - total_pagado
+
+        if saldo > 0:
+            # Registrar el pago del saldo
+            Pago.objects.create(
+                cita=cita,
+                cliente=cita.cliente,
+                monto=saldo,
+                metodo_pago=metodo_pago,
+                tipo_pago='saldo',
+                estado='completado'
+            )
+            # Marcar cita como completada
+            cita.estado = 'completada'
+            cita.save()
+            messages.success(request, f'Saldo de ${saldo:,.0f} CLP registrado correctamente.')
+        else:
+            messages.warning(request, 'Esta cita no tiene saldo pendiente.')
+
+    return redirect('gestion_pagos_completados')
