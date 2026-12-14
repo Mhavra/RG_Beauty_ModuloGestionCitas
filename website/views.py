@@ -334,15 +334,11 @@ def reserva_paso5_procesar_pago(request):
         servicio_id = request.POST.get('servicio_id') 
         empleado_id = request.POST.get('empleado_id') 
         fecha_hora_str = request.POST.get('fecha_hora')
-        monto_abono_raw = request.POST.get('monto_abono', '0') 
         metodo_pago = request.POST.get('metodo_pago', 'webpay') 
          
         if not fecha_hora_str or fecha_hora_str == 'None':
             messages.error(request, 'Hubo un problema con la fecha. Por favor, selecciona tu horario nuevamente.')
             return redirect('reserva_paso3', servicio_id=servicio_id, empleado_id=empleado_id)
-
-        # Conversión segura de monto (reemplazo de coma por punto por locale es-cl)
-        monto_abono = Decimal(monto_abono_raw.replace(',', '.'))
 
         servicio = get_object_or_404(Servicio, pk=servicio_id)
         empleado = get_object_or_404(Usuario, pk=empleado_id)
@@ -372,7 +368,7 @@ def reserva_paso5_procesar_pago(request):
                     url = reverse('reserva_paso3', kwargs={'servicio_id': servicio_id, 'empleado_id': empleado_id})
                     return redirect(f'{url}?fecha={fecha_obj.isoformat()}')
 
-                # Recalcular monto por seguridad (evitar que el usuario lo manipule en el HTML)
+                # Recalcular monto por seguridad
                 config = ConfiguracionSistema.objects.first()
                 porcentaje = config.porcentaje_abono if config else Decimal('50.00')
                 monto_total = servicio.precio_serv
@@ -381,9 +377,9 @@ def reserva_paso5_procesar_pago(request):
                 else:
                     monto_abono_calculado = (monto_total * (porcentaje / Decimal('100')))
                 
-                # Usamos el calculado por seguridad, o el del POST si confías en el front (mejor usar el calculado)
                 monto_abono = monto_abono_calculado
                  
+                # Crear la cita en estado PENDIENTE
                 nueva_cita = Cita.objects.create( 
                     cliente=request.user, empleado_id=empleado_id, fecha_hora_cita=fecha_hora, 
                     estado='pendiente', monto_abono=monto_abono, estado_abono='pendiente' 
@@ -393,9 +389,13 @@ def reserva_paso5_procesar_pago(request):
                 # 3. Configurar Mercado Pago
                 sdk = mercadopago.SDK(settings.MERCADOPAGO_ACCESS_TOKEN)
                 
-                # IMPORTANTE: Cambia "tudominio.com" por tu URL de ngrok para pruebas
-                #base_url = os.getenv('BASE_URL')
-                base_url = ""
+                # FORZAMOS LA URL DE NGROK AQUÍ PARA EVITAR QUE FALLE EL .env
+                # ⚠️ REEMPLAZA ESTA URL POR LA TUYA DE NGROK ACTUAL
+                base_url =  os.environ.get('BASE_URL')
+                
+                # Si por alguna razón la URL de arriba no está, intentamos usar la del .env
+                if not base_url or base_url == "https://florist-rebound-shrill.ngrok-free.dev":
+                    base_url = os.environ.get('BASE_URL', 'https://florist-rebound-shrill.ngrok-free.dev')
 
                 preference_data = {
                     "items": [{
@@ -440,7 +440,8 @@ def reserva_paso5_procesar_pago(request):
             messages.error(request, f'Ocurrió un error al procesar tu pago: {str(e)}')
             return redirect('reserva_paso1')
 
-    
+    return redirect('reserva_paso1')
+
 @login_required
 def reserva_paso6_exito(request, cita_id): 
     cita = get_object_or_404(Cita, pk=cita_id) 
