@@ -28,15 +28,8 @@ SECRET_KEY = os.getenv('SECRET_KEY')
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
-
-BASE_URL = os.getenv('BASE_URL')
-
-ALLOWED_HOSTS = ['localhost', '127.0.0.1', '.pinggy.net', '.pinggy-free.link',]
-CSRF_TRUSTED_ORIGINS = [
-    os.getenv('BASE_URL'),
-]
-
-
+ALLOWED_HOSTS = ['localhost', '127.0.0.1', 'florist-rebound-shrill.ngrok-free.dev', '.ngrok-free.dev']
+CSRF_TRUSTED_ORIGINS = ['https://florist-rebound-shrill.ngrok-free.dev']
 # Application definition
 
 INSTALLED_APPS = [

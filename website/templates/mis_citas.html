@@ -45,13 +45,29 @@
                 <span class="status-badge {% if cita.estado == 'confirmada' %}status-confirmed{% elif cita.estado == 'cancelada' %}status-pending{% else %}status-pending{% endif %}">
                     {{ cita.get_estado_display }}
                 </span>
-                <p class="cita-meta mt-8">Abono: ${{ cita.monto_abono|floatformat:"0" }}</p>
+                
+                <div class="mt-8">
+                    <p class="cita-meta">Total servicio: <b>${{ cita.total_servicios|floatformat:"0" }}</b></p>
+                    <p class="cita-meta">Total pagado: <b>${{ cita.total_pagado|floatformat:"0" }}</b></p>
+                    
+                    {% if cita.saldo_pendiente > 0 %}
+                        <p class="cita-meta text-danger" style="font-weight: bold; margin-top: 5px;">
+                            Saldo pendiente: ${{ cita.saldo_pendiente|floatformat:"0" }}
+                        </p>
+                    {% else %}
+                        <p class="cita-meta" style="color: var(--green); font-weight: bold; margin-top: 5px;">
+                            Pagado al 100%
+                        </p>
+                    {% endif %}
+                </div>
             </div>
         </div>
         <div class="cita-actions">
             <a href="{% url 'detalle_cita' cita.pk %}" class="btn btn-ghost btn-sm">Ver detalle</a>
-            <a href="{% url 'editar_cita' cita.pk %}" class="btn btn-secondary btn-sm">Editar</a>
-            <a href="{% url 'eliminar_cita' cita.pk %}" class="btn btn-ghost btn-sm text-danger">Eliminar</a>
+            {% if cita.estado == 'pendiente' or cita.estado == 'confirmada' %}
+                <a href="{% url 'editar_cita' cita.pk %}" class="btn btn-secondary btn-sm">Editar</a>
+                <a href="{% url 'eliminar_cita' cita.pk %}" class="btn btn-ghost btn-sm text-danger">Eliminar</a>
+            {% endif %}
         </div>
     </div>
     {% empty %}

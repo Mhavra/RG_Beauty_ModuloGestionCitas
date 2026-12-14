@@ -7,3 +7,4 @@ reportlab
 mercadopago==2.3.0
 pinggy #para crear un tunel y exponer el servidor local a internet, para pruebas de MercadoPago
 transbank-sdk
+dotenv
