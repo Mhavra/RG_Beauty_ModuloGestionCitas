@@ -38,13 +38,14 @@
         <input type="hidden" name="empleado_id" value="{{ empleado.id }}">
         <input type="hidden" name="fecha_hora" value="{{ fecha_hora }}">
         <input type="hidden" name="monto_abono" value="{{ monto_abono }}">
+        <input type="hidden" name="metodo_pago" value="mercadopago">
 
         <div class="payment-select-wrap">
             <label class="choice-label">Pasarela de Pago</label>
-            <select name="metodo_pago" class="payment-select">
-                <option value="webpay">Webpay Plus (Débito/Crédito)</option>
-                <option value="mercadopago">Mercado Pago</option>
-            </select>
+            <div class="payment-select" style="display: flex; align-items: center; gap: 8px; cursor: default;">
+                <strong>Mercado Pago</strong>
+                <small style="color: var(--muted);">(Débito, crédito o dinero en cuenta)</small>
+            </div>
         </div>
 
         <button type="submit" class="btn btn-primary full">
