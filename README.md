@@ -66,6 +66,9 @@ En otra terminal DENTRO DEL ENTORNO, VSCODE
 ngrok config add-authtoken ["TOKEN"]
 ngrok http 127.0.0.1:8000 --url https://florist-rebound-shrill.ngrok-free.dev
 
+RECORDAR CREAR A NIVEL DE MANAGE.PY
+.env
+run_dev.bat
 ```
 
 Configurar la base de datos en RG_Beauty/settings.py (usuario, contraseña y nombre de la BD en MySQL).
