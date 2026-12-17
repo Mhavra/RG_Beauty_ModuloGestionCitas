@@ -4,6 +4,7 @@
 
 {% block content %}
 
+<!-- TARJETAS DE ESTADÍSTICAS -->
 <div class="stat-row">
     <div class="stat-card">
         <span class="stat-icon rose">📅</span>
@@ -14,15 +15,58 @@
         <span><small>CONFIRMADAS</small><strong>{{ citas_confirmadas }}</strong></span>
     </div>
     <div class="stat-card">
-        <span class="stat-icon rose">📆</span>
-        <span><small>CITAS HOY</small><strong>{{ citas_hoy }}</strong></span>
+        <span class="stat-icon rose">❤️</span>
+        <span><small>COMPLETADAS</small><strong>{{ citas_completadas }}</strong></span>
     </div>
     <div class="stat-card">
         <span class="stat-icon gold">❌</span>
         <span><small>CANCELADAS</small><strong>{{ citas_canceladas }}</strong></span>
     </div>
+    <div class="stat-card">
+        <span class="stat-icon rose">🚫</span>
+        <span><small>NO ASISTIÓ</small><strong>{{ citas_no_asistio }}</strong></span>
+    </div>
+    <div class="stat-card">
+        <span class="stat-icon gold">📆</span>
+        <span><small>CITAS HOY</small><strong>{{ citas_hoy }}</strong></span>
+    </div>
 </div>
 
+<!-- SECCIÓN DEL GRÁFICO -->
+<div class="agenda-card report-section-card">
+    <div class="report-header-block">
+        <h3 class="report-title">Resumen de Citas</h3>
+        <div class="report-controls">
+            <select id="periodo" class="report-select" onchange="cambioPeriodo()">
+                <option value="semana">Última semana</option>
+                <option value="mes" selected>Este mes</option>
+                <option value="rango">Rango personalizado</option>
+                <option value="global">Histórico global</option>
+            </select>
+            <button type="button" class="btn btn-sm" onclick="cargarGrafico()">Actualizar</button>
+            <a id="btnExcel" href="{% url 'descargar_reporte_excel' %}" class="btn btn-sm">Excel</a>
+            <a id="btnPdf" href="{% url 'descargar_reporte_pdf' %}" class="btn btn-sm">PDF</a>
+        </div>
+    </div>
+
+    <div id="rangoFechas" class="report-date-range">
+        <div class="report-date-group">
+            <label>Desde</label>
+            <input type="date" id="desde" class="report-date-input">
+        </div>
+        <div class="report-date-group">
+            <label>Hasta</label>
+            <input type="date" id="hasta" class="report-date-input">
+        </div>
+        <button type="button" class="btn btn-primary report-btn-apply" onclick="cargarGrafico()">Aplicar</button>
+    </div>
+
+    <div class="report-chart-container">
+        <canvas id="graficoCitas"></canvas>
+    </div>
+</div>
+
+<!-- TABLA DE ÚLTIMAS CITAS CON SELECCIÓN MÚLTIPLE -->
 <div class="agenda-card" style="margin-top: 24px;">
     <div class="agenda-toolbar" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
         <strong>Últimas citas</strong>
@@ -65,12 +109,12 @@
                                 <form method="POST" action="{% url 'admin_cambiar_estado' cita.id %}" style="display: inline;">
                                     {% csrf_token %}
                                     <input type="hidden" name="estado" value="completada">
-                                    <button type="submit" class="btn btn-sm btn-action-complete" title="Marcar como completada">✅</button>
+                                    <button type="submit" class="btn btn-sm btn-action-complete" title="Marcar como completada">✓</button>
                                 </form>
                                 <form method="POST" action="{% url 'admin_cambiar_estado' cita.id %}" style="display: inline;">
                                     {% csrf_token %}
                                     <input type="hidden" name="estado" value="no_asistio">
-                                    <button type="submit" class="btn btn-sm btn-action-no-show" title="Marcar como no asistió">❌</button>
+                                    <button type="submit" class="btn btn-sm btn-action-no-show" title="Marcar como no asistió">✗</button>
                                 </form>
                                 <form method="POST" action="{% url 'admin_cambiar_estado' cita.id %}" style="display: inline;">
                                     {% csrf_token %}
@@ -82,7 +126,7 @@
                                 <form method="POST" action="{% url 'admin_cambiar_estado' cita.id %}" style="display: inline;">
                                     {% csrf_token %}
                                     <input type="hidden" name="estado" value="eliminada">
-                                    <button type="submit" class="btn btn-sm btn-action-delete" title="Ocultar del dashboard">🗑️</button>
+                                    <button type="submit" class="btn btn-sm btn-action-delete" title="Ocultar del dashboard">🗑</button>
                                 </form>
                                 {% endif %}
                             </div>
@@ -107,11 +151,117 @@
     </form>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script>
+    let chartInstance = null;
+
+    function actualizarLinksDescarga() {
+        const periodo = document.getElementById('periodo').value;
+        const desde = document.getElementById('desde').value;
+        const hasta = document.getElementById('hasta').value;
+
+        let query = `?periodo=${periodo}`;
+        if (periodo === 'rango' && desde && hasta) {
+            query += `&desde=${desde}&hasta=${hasta}`;
+        }
+
+        document.getElementById('btnExcel').href = "{% url 'descargar_reporte_excel' %}" + query;
+        document.getElementById('btnPdf').href = "{% url 'descargar_reporte_pdf' %}" + query;
+    }
+
+    function cambioPeriodo() {
+        const select = document.getElementById('periodo');
+        const rango = document.getElementById('rangoFechas');
+
+        if (select.value === 'rango') {
+            rango.classList.add('active-dates');
+        } else {
+            rango.classList.remove('active-dates');
+            cargarGrafico();
+            actualizarLinksDescarga();
+        }
+    }
+
+    async function cargarGrafico() {
+        const periodo = document.getElementById('periodo').value;
+        const desde = document.getElementById('desde').value;
+        const hasta = document.getElementById('hasta').value;
+
+        let url = `/api/datos-grafico/?periodo=${periodo}`;
+        if (periodo === 'rango') {
+            if (!desde || !hasta) {
+                alert('Selecciona ambas fechas.');
+                return;
+            }
+            url += `&desde=${desde}&hasta=${hasta}`;
+        }
+
+        try {
+            const resp = await fetch(url);
+            const data = await resp.json();
+
+            const ctx = document.getElementById('graficoCitas').getContext('2d');
+
+            if (chartInstance) chartInstance.destroy();
+
+            chartInstance = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: data.labels || [],
+                    datasets: [
+                        {
+                            label: 'Confirmadas',
+                            data: data.confirmadas || [],
+                            backgroundColor: 'rgba(79, 154, 115, 0.75)',
+                            borderColor: '#4f9a73',
+                            borderWidth: 1,
+                        },
+                        {
+                            label: 'Completadas',
+                            data: data.completadas || [],
+                            backgroundColor: 'rgba(153, 148, 200, 0.75)',
+                            borderColor: '#9994c8',
+                            borderWidth: 1,
+                        },
+                        {
+                            label: 'Canceladas',
+                            data: data.canceladas || [],
+                            backgroundColor: 'rgba(185, 81, 81, 0.75)',
+                            borderColor: '#b95151',
+                            borderWidth: 1,
+                        },
+                        {
+                            label: 'No asistió',
+                            data: data.no_asistio || [],
+                            backgroundColor: 'rgba(217, 143, 150, 0.75)',
+                            borderColor: '#d98f96',
+                            borderWidth: 1,
+                        },
+                    ],
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { position: 'bottom' } },
+                    scales: { y: { beginAtZero: true, ticks: { precision: 0 } } },
+                },
+            });
+
+            actualizarLinksDescarga();
+        } catch (e) {
+            console.error('Error al cargar el gráfico:', e);
+        }
+    }
+
     function toggleTodos(source) {
         document.querySelectorAll('.check-cita').forEach(cb => {
             cb.checked = source.checked;
         });
     }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        cargarGrafico();
+        actualizarLinksDescarga();
+    });
 </script>
 {% endblock %}
