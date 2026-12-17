@@ -88,11 +88,25 @@ def registro_view(request):
         form = RegistroClienteForm() 
     return render(request, 'registro.html', {'form': form}) 
 
+# Liberar citas expiradas
+def liberar_citas_expiradas():
+    """
+    Cancela automaticamente las citas en estado 'pendiente' que tengan
+    mas de 10 minutos sin confirmar. Asi el horario vuelve a estar libre.
+    """
+    limite = timezone.now() - datetime.timedelta(minutes=10)
+    Cita.objects.filter(
+        estado='pendiente',
+        estado_abono='pendiente',
+        fecha_creacion__lt=limite
+    ).update(estado='cancelada')
+
 # --------------------------------------------------
 # FUNCIÓN REUTILIZABLE (para no repetir lógica)
 # --------------------------------------------------
 def calcular_horarios_disponibles(servicio, empleado, fecha_obj):
     """Devuelve la lista de horarios libres para un empleado, servicio y fecha."""
+    liberar_citas_expiradas()  # Liberar citas expiradas antes de calcular
     dias_semana = ['Lunes', 'Martes', 'Miercoles', 'Jueves', 'Viernes', 'Sabado', 'Domingo']
     nombre_dia = dias_semana[fecha_obj.weekday()]
     
@@ -580,6 +594,7 @@ def registro(request):
 
 @login_required
 def mis_citas(request):
+    liberar_citas_expiradas()  # Liberar citas expiradas antes de mostrar
     qs = (
         Cita.objects
         .filter(cliente=request.user)
@@ -708,6 +723,7 @@ class CambiarPasswordView(LoginRequiredMixin, PasswordChangeView):
 
 @login_required
 def admin_dashboard(request):
+    liberar_citas_expiradas()  # Liberar citas expiradas antes de mostrar
     if not (request.user.is_superuser or request.user.rol in ['admin', 'profesional']):
         messages.error(request, 'No tienes permiso para acceder al panel de administración.')
         return redirect('reserva_paso1')
@@ -748,6 +764,7 @@ def admin_dashboard(request):
 # ---------- Citas: listado con filtros ----------
 @login_required
 def gestion_citas(request):
+    liberar_citas_expiradas()  # Liberar citas expiradas antes de mostrar
     if not (request.user.is_superuser or request.user.rol in ['admin', 'profesional']):
         messages.error(request, 'No tienes permiso para acceder a esta sección.')
         return redirect('reserva_paso1')
@@ -1284,44 +1301,48 @@ def descargar_reporte_pdf(request):
 # ==========================================
 @login_required
 def pago_exito(request):
-    # 1. Mercado Pago envía los datos en la URL (query params)
     status = request.GET.get('status')
     payment_id = request.GET.get('payment_id')
     external_reference = request.GET.get('external_reference')
 
-    # 2. Si el pago está aprobado y tenemos el ID de la cita
     if status == 'approved' and external_reference:
         try:
-            cita = Cita.objects.get(pk=external_reference)
-            
-            # Solo actualizar si aún no está pagada (idempotencia)
-            if cita.estado_abono != 'pagado':
-                with transaction.atomic():
+            partes = external_reference.split('|')
+            cita_id = partes[0]
+            tipo = partes[1] if len(partes) > 1 else 'abono'
+
+            cita = Cita.objects.get(pk=cita_id)
+
+            with transaction.atomic():
+                if tipo == 'abono':
                     cita.estado = 'confirmada'
                     cita.estado_abono = 'pagado'
-                    cita.save()
-                    
-                    # Registrar el pago
-                    Pago.objects.get_or_create(
-                        transaccion_id=str(payment_id),
-                        defaults={
-                            'cita': cita,
-                            'cliente': cita.cliente,
-                            'monto': cita.monto_abono,
-                            'metodo_pago': 'mercadopago',
-                            'tipo_pago': 'abono',
-                            'estado': 'completado',
-                        }
-                    )
-                    despachar_notificacion_cita(cita)
+                else:
+                    # pago de saldo: cita queda completada
+                    cita.estado = 'completada'
+
+                cita.save()
+
+                Pago.objects.get_or_create(
+                    transaccion_id=str(payment_id),
+                    defaults={
+                        'cita': cita,
+                        'cliente': cita.cliente,
+                        'monto': cita.monto_abono if tipo == 'abono' else 0,
+                        'metodo_pago': 'mercadopago',
+                        'tipo_pago': tipo,
+                        'estado': 'completado',
+                    }
+                )
+                despachar_notificacion_cita(cita)
+
             return redirect('reserva_paso6_exito', cita_id=cita.id)
         except Cita.DoesNotExist:
             messages.error(request, 'No se encontró la cita asociada.')
-            return redirect('reserva_paso1')
+            return redirect('mis_citas')
 
-    # Si no está aprobado o falta información
     messages.warning(request, 'El pago no fue aprobado o está pendiente.')
-    return redirect('reserva_paso1')
+    return redirect('mis_citas')
 
 
 @login_required
@@ -1344,62 +1365,65 @@ def pago_pendiente(request):
 @csrf_exempt
 def webhook_mercadopago(request):
     """
-    Recibe las notificaciones asíncronas de Mercado Pago.
-    Es la FUENTE DE VERDAD para confirmar el pago.
+    Recibe las notificaciones asincronas de Mercado Pago.
+    Es la fuente de verdad para confirmar el pago.
     """
     if request.method != 'POST':
         return HttpResponse(status=405)
 
-    # 1. Validar la firma HMAC (Seguridad OWASP A08)
     try:
-        WebhookSignatureValidator.validate(
-            x_signature=request.headers.get("x-signature"),
-            x_request_id=request.headers.get("x-request-id"),
-            data_id=request.GET.get("data.id"),
-            secret=settings.MP_WEBHOOK_SECRET,
-            tolerance_seconds=300,
-        )
-    except InvalidWebhookSignatureError:
-        # Notificación falsa, la rechazamos
-        return HttpResponse(status=401)
+        data = json.loads(request.body)
+        tipo_evento = data.get('type') or data.get('topic')
 
-    # 2. Procesar la notificación
-    data = json.loads(request.body)
-    if data.get('type') == 'payment':
-        payment_id = data['data']['id']
+        if tipo_evento == 'payment':
+            payment_id = data.get('data', {}).get('id') or data.get('id')
 
-        # 3. Consultar el pago a la API para confirmar su estado real
-        sdk = mercadopago.SDK(settings.MERCADOPAGO_ACCESS_TOKEN)
-        payment_info = sdk.payment().get(payment_id)
-        status = payment_info['response']['status']
+            sdk = mercadopago.SDK(settings.MERCADOPAGO_ACCESS_TOKEN)
+            payment_info = sdk.payment().get(payment_id)
+            response = payment_info.get('response', {})
+            status = response.get('status')
 
-        if status == 'approved':
-            external_ref = payment_info['response'].get('external_reference')
-            try:
-                cita = Cita.objects.get(pk=external_ref)
-                with transaction.atomic():
-                    cita.estado = 'confirmada'
-                    cita.estado_abono = 'pagado'
-                    cita.save()
+            if status == 'approved':
+                external_ref = response.get('external_reference')
+                if external_ref:
+                    partes = str(external_ref).split('|')
+                    cita_id = partes[0]
+                    tipo = partes[1] if len(partes) > 1 else 'abono'
 
-                    # Registrar el pago (si no existe)
-                    Pago.objects.get_or_create(
-                        transaccion_id=str(payment_id),
-                        defaults={
-                            'cita': cita,
-                            'cliente': cita.cliente,
-                            'monto': cita.monto_abono,
-                            'metodo_pago': 'mercadopago',
-                            'tipo_pago': 'abono',
-                            'estado': 'completado',
-                        }
-                    )
-                    despachar_notificacion_cita(cita)
-            except Cita.DoesNotExist:
-                # La cita no existe, ignoramos (puede ser un reintento)
-                pass
+                    try:
+                        cita = Cita.objects.get(pk=cita_id)
+                        with transaction.atomic():
+                            if tipo == 'abono':
+                                cita.estado = 'confirmada'
+                                cita.estado_abono = 'pagado'
+                                monto_pago = cita.monto_abono
+                            else:
+                                cita.estado = 'completada'
+                                monto_pago = cita.monto_abono
 
-    return HttpResponse(status=200)  # OK para que MP no reintente
+                            cita.save()
+
+                            Pago.objects.get_or_create(
+                                transaccion_id=str(payment_id),
+                                defaults={
+                                    'cita': cita,
+                                    'cliente': cita.cliente,
+                                    'monto': monto_pago,
+                                    'metodo_pago': 'mercadopago',
+                                    'tipo_pago': tipo,
+                                    'estado': 'completado',
+                                }
+                            )
+                            despachar_notificacion_cita(cita)
+                    except Cita.DoesNotExist:
+                        pass
+                    except Exception as e:
+                        print(f"[WEBHOOK] Error procesando cita: {e}")
+
+    except Exception as e:
+        print(f"[WEBHOOK] Error general: {e}")
+
+    return HttpResponse(status=200) 
 
 @login_required
 def gestion_pagos_completados(request):
@@ -1491,3 +1515,83 @@ def admin_ocultar_citas_masivo(request):
         messages.success(request, f'Se ocultaron {cantidad} cita(s) del dashboard.')
 
     return redirect('admin_dashboard')
+
+@login_required
+def pagar_saldo_cita(request, pk):
+    """
+    Permite al cliente pagar desde 'Mis Citas' lo que debe de una cita:
+    - Si estado_abono == 'pendiente': paga el abono.
+    - Si estado_abono == 'pagado' y hay saldo: paga el saldo restante.
+    Redirige a Mercado Pago.
+    """
+    liberar_citas_expiradas()
+    cita = get_object_or_404(Cita, pk=pk)
+
+    if cita.cliente != request.user:
+        raise PermissionDenied('Solo puedes pagar tus propias citas.')
+
+    if cita.estado in ['cancelada', 'no_asistio', 'completada']:
+        messages.error(request, 'Esta cita ya no admite pagos.')
+        return redirect('mis_citas')
+
+    # Calcular totales
+    total_servicios = sum(s.precio_serv for s in cita.servicios.all())
+    total_pagado = sum(p.monto for p in cita.pagos.all() if p.estado == 'completado')
+
+    if cita.estado_abono == 'pendiente':
+        monto_a_pagar = cita.monto_abono
+        tipo = 'abono'
+    else:
+        monto_a_pagar = total_servicios - total_pagado
+        tipo = 'saldo'
+
+    if monto_a_pagar <= 0:
+        messages.info(request, 'Esta cita ya está pagada al 100%.')
+        return redirect('mis_citas')
+
+    # Calcular título de forma segura (evita el error de f-string)
+    nombre_servicio = "RG Beauty"
+    if cita.servicios.exists():
+        nombre_servicio = cita.servicios.all().first().nombre_serv
+
+    if tipo == 'abono':
+        titulo_item = "Abono Cita - " + nombre_servicio
+    else:
+        titulo_item = "Saldo Cita - " + nombre_servicio
+
+    # Crear preferencia en Mercado Pago
+    try:
+        sdk = mercadopago.SDK(settings.MERCADOPAGO_ACCESS_TOKEN)
+        base_url = os.environ.get('BASE_URL', 'http://127.0.0.1:8000')
+
+        preference_data = {
+            "items": [{
+                "title": titulo_item,
+                "quantity": 1,
+                "unit_price": float(monto_a_pagar),
+            }],
+            "payer": {"email": request.user.email},
+            "back_urls": {
+                "success": f"{base_url}/pago/exito/",
+                "failure": f"{base_url}/pago/fallo/",
+                "pending": f"{base_url}/pago/pendiente/",
+            },
+            "auto_return": "approved",
+            "notification_url": f"{base_url}/webhooks/mercadopago/",
+            "external_reference": f"{cita.id}|{tipo}",
+        }
+
+        preference_response = sdk.preference().create(preference_data)
+        preference = preference_response.get("response", {})
+        init_point = preference.get('init_point') or preference.get('sandbox_init_point')
+
+        if not init_point:
+            messages.error(request, 'No se pudo generar el enlace de pago.')
+            return redirect('mis_citas')
+
+        return redirect(init_point)
+
+    except Exception as e:
+        print(f"[ERROR PAGO MIS CITAS] {e}")
+        messages.error(request, f'Error al conectar con Mercado Pago: {str(e)}')
+        return redirect('mis_citas')

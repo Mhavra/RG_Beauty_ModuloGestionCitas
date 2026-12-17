@@ -43,6 +43,7 @@ urlpatterns = [
     path('mis-citas/<int:pk>/', views.detalle_cita, name='detalle_cita'),
     path('mis-citas/<int:pk>/editar/', views.editar_cita, name='editar_cita'),
     path('mis-citas/<int:pk>/eliminar/', views.eliminar_cita, name='eliminar_cita'),
+    path('mis-citas/<int:pk>/pagar/', views.pagar_saldo_cita, name='pagar_saldo_cita'),
     path('api/verificar-disponibilidad/<int:servicio_id>/<int:empleado_id>/', views.api_verificar_disponibilidad, name='api_verificar_disponibilidad'),
     # Mi Cuenta
     path('cuenta/', views.cuenta, name='cuenta'),
@@ -53,7 +54,7 @@ urlpatterns = [
     # Dashboard 
     path('admin-panel/', views.admin_dashboard, name='admin_dashboard'),
     path('admin-panel/ocultar-citas/', views.admin_ocultar_citas_masivo, name='admin_ocultar_citas_masivo'),
-    
+
     # --- Citas: listado completo con filtros ---
     path('gestion/citas/', views.gestion_citas, name='gestion_citas'),
 
