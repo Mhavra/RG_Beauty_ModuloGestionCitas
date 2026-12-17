@@ -1,203 +1,119 @@
 {% extends 'base_gestion.html' %}
-{% block title %}Dashboard Estadístico - Gestión{% endblock %}
-{% block page_title %}
-    {% if request.user.rol == 'profesional' %}Mis Citas - Profesional{% else %}Dashboard Estadístico{% endif %}
-{% endblock %}
+{% block title %}Dashboard - RG Beauty{% endblock %}
+{% block page_title %}Dashboard{% endblock %}
 
 {% block content %}
 
-<!-- ========================================== -->
-<!-- TARJETAS DE ESTADÍSTICAS SUPERIORES        -->
-<!-- ========================================== -->
+<!-- TARJETAS DE ESTADÍSTICAS -->
 <div class="stat-row">
     <div class="stat-card">
         <span class="stat-icon rose">📅</span>
-        <span>
-            <small>CITAS HOY</small>
-            <strong>{{ citas_hoy }}</strong>
-            <em>{% if request.user.rol == 'profesional' %}Tus citas para hoy{% else %}Agendadas{% endif %}</em>
-        </span>
+        <span><small>TOTAL CITAS</small><strong>{{ total_citas }}</strong></span>
     </div>
     <div class="stat-card">
-        <span class="stat-icon green">✅</span>
-        <span>
-            <small>CONFIRMADAS</small>
-            <strong>{{ citas_confirmadas }}</strong>
-            <em>{% if request.user.rol == 'profesional' %}Tus citas{% else %}Histórico{% endif %}</em>
-        </span>
+        <span class="stat-icon gold">✅</span>
+        <span><small>CONFIRMADAS</small><strong>{{ citas_confirmadas }}</strong></span>
     </div>
     <div class="stat-card">
-        <span class="stat-icon rose">❌</span>
-        <span>
-            <small>CANCELADAS</small>
-            <strong>{{ citas_canceladas }}</strong>
-            <em>{% if request.user.rol == 'profesional' %}Tus cancelaciones{% else %}Histórico{% endif %}</em>
-        </span>
+        <span class="stat-icon rose">📆</span>
+        <span><small>CITAS HOY</small><strong>{{ citas_hoy }}</strong></span>
     </div>
     <div class="stat-card">
-        <span class="stat-icon">📊</span>
-        <span>
-            <small>TOTAL CITAS</small>
-            <strong>{{ total_citas }}</strong>
-            <em>{% if request.user.rol == 'profesional' %}Tus citas{% else %}Sistema{% endif %}</em>
-        </span>
+        <span class="stat-icon gold">❌</span>
+        <span><small>CANCELADAS</small><strong>{{ citas_canceladas }}</strong></span>
     </div>
 </div>
 
-<!-- ========================================== -->
-<!-- GRÁFICO DINÁMICO (CHART.JS)                -->
-<!-- ========================================== -->
-<div class="agenda-card report-section-card">
-    
-    <div class="report-header-block">
-        <h3 class="report-title">
-            {% if request.user.rol == 'profesional' %}Mis Citas (Comparativa){% else %}Comparativa de Citas{% endif %}
-        </h3>
-        
-        <!-- Contenedor de los controles (Select + Botones) -->
-        <div class="report-controls">
-            <select id="filtroPeriodo" class="report-select" onchange="cambiarPeriodo()">
-                <option value="mes">Histórico (Por Mes)</option>
-                <option value="semana">Esta Semana (Por Día)</option>
-                <option value="rango">Rango personalizado</option>
-            </select>
-            
-            <a href="#" class="btn btn-secondary btn-sm" onclick="descargarReporte('excel', event)">📥 Excel</a>
-            <a href="#" class="btn btn-secondary btn-sm" onclick="descargarReporte('pdf', event)">📄 PDF</a>
-        </div>
+<!-- SECCIÓN DE CITAS RECIENTES CON SELECCIÓN MÚLTIPLE -->
+<div class="agenda-card" style="margin-top: 24px;">
+    <div class="agenda-toolbar" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+        <strong>Últimas citas</strong>
+        <span style="font-size: 13px; color: var(--muted);">Marca las que quieras ocultar del dashboard</span>
     </div>
 
-    <!-- Contenedor de Fechas (Oculto por defecto) -->
-    <div id="contenedorRango" class="report-date-range">
-        <div class="report-date-group">
-            <label class="form-label-sm">Desde:</label>
-            <input type="date" id="fechaDesde" class="report-date-input">
+    <form method="POST" action="{% url 'admin_ocultar_citas_masivo' %}" id="formOcultarMasivo">
+        {% csrf_token %}
+        <div class="table-responsive">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th style="width: 40px;">
+                            <input type="checkbox" id="checkTodos" onchange="toggleTodos(this)">
+                        </th>
+                        <th>Cliente</th>
+                        <th>Profesional</th>
+                        <th>Fecha y Hora</th>
+                        <th>Estado</th>
+                        <th>Acciones</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for cita in citas %}
+                    <tr>
+                        <td>
+                            <input type="checkbox" name="citas_seleccionadas" value="{{ cita.id }}" class="check-cita">
+                        </td>
+                        <td>{{ cita.cliente.get_full_name|default:cita.cliente.email }}</td>
+                        <td>{{ cita.empleado.get_full_name|default:cita.empleado.username }}</td>
+                        <td>{{ cita.fecha_hora_cita|date:"d/m/Y H:i" }}</td>
+                        <td>
+                            <span class="status-badge {% if cita.estado == 'confirmada' %}status-confirmed{% else %}status-pending{% endif %}">
+                                {{ cita.get_estado_display }}
+                            </span>
+                        </td>
+                        <td>
+                            <div class="action-form">
+                                {% if cita.estado == 'pendiente' or cita.estado == 'confirmada' %}
+                                <form method="POST" action="{% url 'admin_cambiar_estado' cita.id %}" style="display: inline;">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="estado" value="completada">
+                                    <button type="submit" class="btn btn-sm btn-action-complete" title="Marcar como completada">✅</button>
+                                </form>
+                                <form method="POST" action="{% url 'admin_cambiar_estado' cita.id %}" style="display: inline;">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="estado" value="no_asistio">
+                                    <button type="submit" class="btn btn-sm btn-action-no-show" title="Marcar como no asistió">❌</button>
+                                </form>
+                                <form method="POST" action="{% url 'admin_cambiar_estado' cita.id %}" style="display: inline;">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="estado" value="cancelada">
+                                    <button type="submit" class="btn btn-sm btn-action-cancel" title="Cancelar cita">🚫</button>
+                                </form>
+                                {% endif %}
+                                {% if cita.estado == 'completada' or cita.estado == 'cancelada' or cita.estado == 'no_asistio' %}
+                                <form method="POST" action="{% url 'admin_cambiar_estado' cita.id %}" style="display: inline;">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="estado" value="eliminada">
+                                    <button type="submit" class="btn btn-sm btn-action-delete" title="Ocultar del dashboard">🗑️</button>
+                                </form>
+                                {% endif %}
+                            </div>
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="6" class="empty-state-table">No hay citas para mostrar.</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
         </div>
-        <div class="report-date-group">
-            <label class="form-label-sm">Hasta:</label>
-            <input type="date" id="fechaHasta" class="report-date-input">
-        </div>
-        <button type="button" onclick="aplicarRango()" class="btn btn-primary report-btn-apply">Aplicar Filtro</button>
-    </div>
 
-    <!-- Canvas del Gráfico -->
-    {% if chart_data.labels %}
-        <div class="report-chart-container">
-            <canvas id="graficoCitas"></canvas>
+        {% if citas %}
+        <div class="agenda-toolbar" style="justify-content: flex-end; padding-top: 16px;">
+            <button type="submit" class="btn btn-primary btn-sm" onclick="return confirm('¿Ocultar las citas seleccionadas del dashboard?');">
+                Ocultar seleccionadas
+            </button>
         </div>
-    {% else %}
-        <div class="empty-state-table">
-            Aún no hay datos para generar el gráfico.
-        </div>
-    {% endif %}
+        {% endif %}
+    </form>
 </div>
 
-<!-- ========================================== -->
-<!-- TABLA DE ÚLTIMAS RESERVAS                  -->
-<!-- ========================================== -->
-<div class="agenda-card">
-    <div class="report-header-block" style="padding: 16px 20px; border-bottom: 1px solid var(--line); margin: 0;">
-        <h2 style="margin: 0; font-size: 18px;">
-            {% if request.user.rol == 'profesional' %}Mis próximas reservas{% else %}Últimas reservas{% endif %}
-        </h2>
-        <a href="{% url 'gestion_citas' %}" class="btn btn-secondary btn-sm">Ver todas</a>
-    </div>
-    
-    {% include 'gestion/_tabla_citas.html' with citas=citas %}
-</div>
-
-<!-- ========================================== -->
-<!-- SCRIPT DE CHART.JS Y LÓGICA DE FILTROS     -->
-<!-- ========================================== -->
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script>
-    let miGrafico = null;
-
-    function renderizarGrafico(data) {
-        const canvasElement = document.getElementById('graficoCitas');
-        if (!canvasElement) return;
-        const ctx = canvasElement.getContext('2d');
-        
-        if (miGrafico) miGrafico.destroy();
-
-        miGrafico = new Chart(ctx, {
-            type: 'bar',
-            data: {
-                labels: data.labels,
-                datasets: [
-                    { label: 'Confirmadas', data: data.confirmadas, backgroundColor: '#4f9a73', borderRadius: 4 },
-                    { label: 'Canceladas', data: data.canceladas, backgroundColor: '#b95151', borderRadius: 4 },
-                    { label: 'No Asistieron', data: data.no_asistio, backgroundColor: '#d4af37', borderRadius: 4 }
-                ]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: {
-                    legend: { position: 'top', labels: { font: { family: "'DM Sans', sans-serif", size: 13 }, usePointStyle: true } },
-                    tooltip: { mode: 'index', intersect: false, backgroundColor: 'rgba(34, 34, 34, 0.9)' }
-                },
-                scales: {
-                    y: { beginAtZero: true, ticks: { stepSize: 1, color: '#716c70' }, grid: { color: '#ebe7e8' } },
-                    x: { ticks: { color: '#716c70' }, grid: { display: false } }
-                }
-            }
+    function toggleTodos(source) {
+        document.querySelectorAll('.check-cita').forEach(cb => {
+            cb.checked = source.checked;
         });
     }
-
-    function cargarDatosGrafico(url) {
-        fetch(url, { cache: 'no-store' })
-            .then(response => response.json())
-            .then(data => renderizarGrafico(data))
-            .catch(error => console.error('Error:', error));
-    }
-
-    function cambiarPeriodo() {
-        const periodo = document.getElementById('filtroPeriodo').value;
-        const contenedorRango = document.getElementById('contenedorRango');
-        
-        if (periodo === 'rango') {
-            contenedorRango.classList.add('active-dates');
-        } else {
-            contenedorRango.classList.remove('active-dates');
-            document.getElementById('fechaDesde').value = '';
-            document.getElementById('fechaHasta').value = '';
-            cargarDatosGrafico(`/api/datos-grafico/?periodo=${periodo}&nocache=${Math.random()}`);
-        }
-    }
-
-    function aplicarRango() {
-        const desde = document.getElementById('fechaDesde').value;
-        const hasta = document.getElementById('fechaHasta').value;
-        
-        if (!desde || !hasta) {
-            alert('Por favor, selecciona ambas fechas.');
-            return;
-        }
-        cargarDatosGrafico(`/api/datos-grafico/?periodo=rango&desde=${desde}&hasta=${hasta}&nocache=${Math.random()}`);
-    }
-
-    function descargarReporte(tipo, event) {
-        event.preventDefault();
-        const periodo = document.getElementById('filtroPeriodo').value;
-        const desde = document.getElementById('fechaDesde').value;
-        const hasta = document.getElementById('fechaHasta').value;
-        
-        let url = `/gestion/descargar/${tipo}/?periodo=${periodo}`;
-        
-        if (periodo === 'rango') {
-            if (!desde || !hasta) {
-                alert('Por favor, selecciona ambas fechas antes de descargar.');
-                return;
-            }
-            url += `&desde=${desde}&hasta=${hasta}`;
-        }
-        window.location.href = url;
-    }
-
-    // Renderizado inicial con los datos que envía Django
-    const datosIniciales = {{ chart_data|safe }};
-    renderizarGrafico(datosIniciales);
 </script>
-
 {% endblock %}

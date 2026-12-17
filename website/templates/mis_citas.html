@@ -31,7 +31,7 @@
     <div class="agenda-card cita-card">
         <div class="cita-header">
             <div>
-                <p class="cita-id">Cita #{{ cita.id }}</p>
+                <p class="cita-id">{{ cita.servicios.all.0.nombre_serv|default:"Reserva" }}</p>
                 <p class="cita-meta">Con {{ cita.empleado.get_full_name|default:cita.empleado.username }}</p>
                 <p class="cita-meta">{{ cita.fecha_hora_cita|date:"d/m/Y H:i" }} hrs</p>
                 <p class="cita-services">

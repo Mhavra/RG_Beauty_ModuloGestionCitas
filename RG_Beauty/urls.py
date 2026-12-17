@@ -52,7 +52,8 @@ urlpatterns = [
     # ============ PANEL DE GESTIÓN (ADMIN) ============
     # Dashboard 
     path('admin-panel/', views.admin_dashboard, name='admin_dashboard'),
-
+    path('admin-panel/ocultar-citas/', views.admin_ocultar_citas_masivo, name='admin_ocultar_citas_masivo'),
+    
     # --- Citas: listado completo con filtros ---
     path('gestion/citas/', views.gestion_citas, name='gestion_citas'),
 

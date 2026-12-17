@@ -584,8 +584,8 @@ def mis_citas(request):
         Cita.objects
         .filter(cliente=request.user)
         .select_related('empleado')
-        .prefetch_related('servicios', 'pagos') # Agregamos 'pagos' para calcular
-        .order_by('-fecha_hora_cita')
+        .prefetch_related('servicios', 'pagos')
+        .order_by('-id')
     )
 
     q = request.GET.get('q', '').strip()
@@ -603,17 +603,12 @@ def mis_citas(request):
     paginator = Paginator(qs, 5)
     page_obj = paginator.get_page(request.GET.get('page'))
 
-    # --- NUEVO: Calcular el saldo de cada cita ---
     for cita in page_obj:
         total_servicios = sum(s.precio_serv for s in cita.servicios.all())
-        
-        # Sumamos todos los pagos completados (abono + saldo si los hay)
         total_pagado = sum(p.monto for p in cita.pagos.all() if p.estado == 'completado')
-        
         cita.total_servicios = total_servicios
         cita.total_pagado = total_pagado
         cita.saldo_pendiente = total_servicios - total_pagado
-    # -----------------------------------------------
 
     params = request.GET.copy()
     params.pop('page', None)
@@ -717,33 +712,27 @@ def admin_dashboard(request):
         messages.error(request, 'No tienes permiso para acceder al panel de administración.')
         return redirect('reserva_paso1')
 
-    # 1. Base de la consulta
     citas_qs = (
         Cita.objects
         .filter(oculta_dashboard=False)
         .select_related('cliente', 'empleado')
         .prefetch_related('servicios')
-        .order_by('-fecha_hora_cita')
+        .order_by('-id')
     )
 
-    # 2. Filtro por rol: Si es profesional o admin (pero no superuser), solo ve sus propias citas
     if not request.user.is_superuser and request.user.rol in ['profesional', 'admin']:
         citas_qs = citas_qs.filter(empleado=request.user)
-        
-        # También filtramos los contadores para que reflejen solo sus citas
         base_count = Cita.objects.filter(oculta_dashboard=False, empleado=request.user)
         total_citas = base_count.count()
         citas_confirmadas = base_count.filter(estado='confirmada').count()
         citas_canceladas = base_count.filter(estado='cancelada').count()
         citas_hoy = base_count.filter(fecha_hora_cita__date=timezone.localdate()).count()
     else:
-        # Si es superuser, ve todo el sistema
         total_citas = Cita.objects.filter(oculta_dashboard=False).count()
         citas_confirmadas = Cita.objects.filter(oculta_dashboard=False, estado='confirmada').count()
         citas_canceladas = Cita.objects.filter(oculta_dashboard=False, estado='cancelada').count()
         citas_hoy = Cita.objects.filter(oculta_dashboard=False, fecha_hora_cita__date=timezone.localdate()).count()
 
-    # 3. Datos del gráfico (si es profesional, el gráfico también debería ser solo de sus citas)
     chart_data = obtener_datos_grafico(agrupacion='mes')
 
     return render(request, 'gestion/dashboard.html', {
@@ -766,11 +755,9 @@ def gestion_citas(request):
     qs = (
         Cita.objects
         .select_related('cliente', 'empleado')
-        .prefetch_related('servicios')
-        .order_by('-fecha_hora_cita')
+        .prefetch_related('servicios', 'pagos')
     )
 
-    # FILTRO CLAVE: Si es profesional, solo ve sus propias citas
     if not request.user.is_superuser and request.user.rol == 'profesional':
         qs = qs.filter(empleado=request.user)
 
@@ -786,12 +773,31 @@ def gestion_citas(request):
     if estado:
         qs = qs.filter(estado=estado)
 
+    orden = request.GET.get('orden', 'id_desc')
+    if orden == 'id_asc':
+        qs = qs.order_by('id')
+    elif orden == 'fecha_cercana':
+        qs = qs.order_by('fecha_hora_cita')
+    elif orden == 'fecha_lejana':
+        qs = qs.order_by('-fecha_hora_cita')
+    else:
+        qs = qs.order_by('-id')
+
     page_obj = Paginator(qs, 20).get_page(request.GET.get('page'))
+
+    # Calcular pagos por cita
+    for cita in page_obj:
+        total_servicios = sum(s.precio_serv for s in cita.servicios.all())
+        total_pagado = sum(p.monto for p in cita.pagos.all() if p.estado == 'completado')
+        cita.total_servicios = total_servicios
+        cita.total_pagado = total_pagado
+        cita.saldo_pendiente = total_servicios - total_pagado
 
     return render(request, 'gestion/citas.html', {
         'page_obj': page_obj,
         'q': q,
         'estado': estado,
+        'orden': orden,
         'estados': Cita.ESTADOS_CITA,
         'config': ConfiguracionSistema.objects.first(),
     })
@@ -1458,3 +1464,30 @@ def registrar_pago_saldo(request, cita_id):
             messages.warning(request, 'Esta cita no tiene saldo pendiente.')
 
     return redirect('gestion_pagos_completados')
+
+@login_required
+def admin_ocultar_citas_masivo(request):
+    """
+    Oculta múltiples citas del dashboard de una sola vez.
+    No las elimina de la BD, solo las marca con oculta_dashboard=True.
+    """
+    if not (request.user.is_superuser or request.user.rol in ['admin', 'profesional']):
+        messages.error(request, 'No tienes permiso para realizar esta acción.')
+        return redirect('reserva_paso1')
+
+    if request.method == 'POST':
+        ids = request.POST.getlist('citas_seleccionadas')
+        
+        if not ids:
+            messages.warning(request, 'No seleccionaste ninguna cita.')
+            return redirect('admin_dashboard')
+
+        # Filtramos para que un profesional solo pueda ocultar sus propias citas
+        qs = Cita.objects.filter(id__in=ids, oculta_dashboard=False)
+        if not request.user.is_superuser and request.user.rol == 'profesional':
+            qs = qs.filter(empleado=request.user)
+
+        cantidad = qs.update(oculta_dashboard=True)
+        messages.success(request, f'Se ocultaron {cantidad} cita(s) del dashboard.')
+
+    return redirect('admin_dashboard')
