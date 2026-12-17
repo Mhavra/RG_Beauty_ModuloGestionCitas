@@ -100,5 +100,7 @@ urlpatterns = [
     path('gestion/pagos/', views.gestion_pagos, name='gestion_pagos'),
 ]    
 
+handler404 = views.redirect_404
+
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

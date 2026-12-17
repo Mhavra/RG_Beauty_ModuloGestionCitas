@@ -1659,3 +1659,9 @@ def pagar_saldo_cita(request, pk):
         print(f"[ERROR PAGO MIS CITAS] {e}")
         messages.error(request, f'Error al conectar con Mercado Pago: {str(e)}')
         return redirect('mis_citas')
+
+def redirect_404(request, exception):
+    """
+    Redirige al inicio cuando se accede a una URL que no existe.
+    """
+    return redirect('login')
