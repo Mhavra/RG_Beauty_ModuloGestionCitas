@@ -43,9 +43,6 @@
                 <a href="{% url 'gestion_pagos' %}" class="admin-nav-link {% if request.resolver_match.url_name == 'gestion_pagos' %}active{% endif %}">
                     💰 <span>Pagos</span>
                 </a>
-                <a href="{% url 'gestion_pagos_completados' %}" class="admin-nav-link {% if request.resolver_match.url_name == 'gestion_pagos_completados' %}active{% endif %}">
-                    💳 <span>Pagos y Saldos</span>
-                </a>
                 <a href="{% url 'gestion_configuracion' %}" class="admin-nav-link {% if request.resolver_match.url_name == 'gestion_configuracion' %}active{% endif %}">
                     ⚙️ <span>Configuración</span>
                 </a>

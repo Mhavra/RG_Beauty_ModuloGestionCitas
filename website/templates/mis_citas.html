@@ -31,7 +31,7 @@
     <div class="agenda-card cita-card">
         <div class="cita-header">
             <div>
-                <p class="cita-id">Cita #{{ cita.id }}</p>
+                <p class="cita-id">{{ cita.servicios.all.0.nombre_serv|default:"Reserva" }}</p>
                 <p class="cita-meta">Con {{ cita.empleado.get_full_name|default:cita.empleado.username }}</p>
                 <p class="cita-meta">{{ cita.fecha_hora_cita|date:"d/m/Y H:i" }} hrs</p>
                 <p class="cita-services">
@@ -64,6 +64,17 @@
         </div>
         <div class="cita-actions">
             <a href="{% url 'detalle_cita' cita.pk %}" class="btn btn-ghost btn-sm">Ver detalle</a>
+
+            {% if cita.estado == 'pendiente' and cita.estado_abono == 'pendiente' %}
+                <a href="{% url 'pagar_saldo_cita' cita.pk %}" class="btn btn-primary btn-sm">
+                    Pagar abono
+                </a>
+            {% elif cita.estado_abono == 'pagado' and cita.saldo_pendiente > 0 %}
+                <a href="{% url 'pagar_saldo_cita' cita.pk %}" class="btn btn-primary btn-sm">
+                    Pagar saldo (${{ cita.saldo_pendiente|floatformat:"0" }})
+                </a>
+            {% endif %}
+
             {% if cita.estado == 'pendiente' or cita.estado == 'confirmada' %}
                 <a href="{% url 'editar_cita' cita.pk %}" class="btn btn-secondary btn-sm">Editar</a>
                 <a href="{% url 'eliminar_cita' cita.pk %}" class="btn btn-ghost btn-sm text-danger">Eliminar</a>

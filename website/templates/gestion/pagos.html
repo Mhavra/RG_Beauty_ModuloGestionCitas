@@ -1,54 +1,102 @@
 {% extends 'base_gestion.html' %}
-{% block title %}Pagos - Gestión{% endblock %}
+{% block title %}Pagos - RG Beauty{% endblock %}
 {% block page_title %}Pagos{% endblock %}
+
 {% block content %}
-<div class="stat-row">
-    <div class="stat-card">
-        <span class="stat-icon">💰</span>
-        <span><small>TOTAL REGISTRADO</small><strong>${{ total|floatformat:"0" }}</strong><em>Todos los pagos</em></span>
-    </div>
-</div>
-
 <div class="agenda-card">
-    <div class="table-responsive">
-    <table class="data-table">
-        <thead>
-            <tr>
-                <th>Fecha</th>
-                <th>Cita</th>
-                <th>Cliente</th>
-                <th>Monto</th>
-                <th>Método</th>
-                <th>Tipo</th>
-                <th>Estado</th>
-                <th>Transacción</th>
-            </tr>
-        </thead>
-        <tbody>
-        {% for p in page_obj %}
-            <tr>
-                <td>{{ p.fecha_pago|date:"d/m/Y H:i" }}</td>
-                <td class="td-bold">#{{ p.cita.id }}</td>
-                <td>{{ p.cliente.get_full_name|default:p.cliente.username }}</td>
-                <td>${{ p.monto|floatformat:"0" }}</td>
-                <td>{{ p.get_metodo_pago_display }}</td>
-                <td>{{ p.get_tipo_pago_display }}</td>
-                <td><span class="status-badge {% if p.estado == 'completado' %}status-confirmed{% else %}status-pending{% endif %}">{{ p.get_estado_display }}</span></td>
-                <td class="text-small">{{ p.transaccion_id|default:"—" }}</td>
-            </tr>
-        {% empty %}
-            <tr><td colspan="8" class="empty-state-table">No hay pagos registrados.</td></tr>
-        {% endfor %}
-        </tbody>
-    </table>
+    <div class="agenda-toolbar" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+        <strong>Historial de Pagos</strong>
+        <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+            <span class="status-badge" style="background: var(--rose-wash); color: var(--ink); font-weight: 700;">
+                TOTAL ABONOS: ${{ total_abonos|floatformat:"0" }}
+            </span>
+            <span class="status-badge" style="background: var(--gold-wash); color: var(--ink); font-weight: 700;">
+                TOTAL PAGOS: ${{ total_general|floatformat:"0" }}
+            </span>
+        </div>
     </div>
-</div>
 
-{% if page_obj.has_other_pages %}
-<div class="pagination">
-    {% if page_obj.has_previous %}<a href="?page={{ page_obj.previous_page_number }}" class="btn btn-secondary btn-sm">← Anterior</a>{% endif %}
-    <span class="page-info">Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
-    {% if page_obj.has_next %}<a href="?page={{ page_obj.next_page_number }}" class="btn btn-secondary btn-sm">Siguiente →</a>{% endif %}
+    <div class="table-responsive">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Fecha</th>
+                    <th>Cita</th>
+                    <th>Cliente</th>
+                    <th>Método</th>
+                    <th>Total Servicio</th>
+                    <th>Abono Pagado</th>
+                    <th>Saldo Pendiente</th>
+                    <th>Estado</th>
+                    <th>Transacción</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for cita in page_obj %}
+                <tr>
+                    <td>
+                        {% if cita.ultimo_pago %}
+                            {{ cita.ultimo_pago.fecha_pago|date:"d/m/Y H:i" }}
+                        {% else %}
+                            —
+                        {% endif %}
+                    </td>
+                    <td>#{{ cita.id }}</td>
+                    <td>{{ cita.cliente.get_full_name|default:cita.cliente.email }}</td>
+                    <td>
+                        {% if cita.ultimo_pago %}
+                            {{ cita.ultimo_pago.get_metodo_pago_display }}
+                        {% else %}
+                            —
+                        {% endif %}
+                    </td>
+                    <td>${{ cita.total_servicio|floatformat:"0" }}</td>
+                    <td>${{ cita.abono_pagado|floatformat:"0" }}</td>
+                    <td>
+                        {% if cita.saldo_pendiente > 0 %}
+                            <span style="color: var(--danger); font-weight: bold;">
+                                ${{ cita.saldo_pendiente|floatformat:"0" }}
+                            </span>
+                        {% else %}
+                            <span style="color: var(--green); font-weight: bold;">$0</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if cita.ultimo_pago %}
+                            <span class="status-badge {% if cita.ultimo_pago.estado == 'completado' %}status-confirmed{% else %}status-pending{% endif %}">
+                                {{ cita.ultimo_pago.get_estado_display }}
+                            </span>
+                        {% else %}
+                            —
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if cita.ultimo_pago and cita.ultimo_pago.transaccion_id %}
+                            <small>{{ cita.ultimo_pago.transaccion_id }}</small>
+                        {% else %}
+                            <small>—</small>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="9" class="empty-state-table">No hay pagos registrados.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    {% if page_obj.has_other_pages %}
+    <div class="pagination" style="padding: 16px; justify-content: center;">
+        {% if page_obj.has_previous %}
+            <a href="?page={{ page_obj.previous_page_number }}" class="btn btn-secondary btn-sm">← Anterior</a>
+        {% endif %}
+        <span class="page-info">Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
+        {% if page_obj.has_next %}
+            <a href="?page={{ page_obj.next_page_number }}" class="btn btn-secondary btn-sm">Siguiente →</a>
+        {% endif %}
+    </div>
+    {% endif %}
 </div>
-{% endif %}
 {% endblock %}
