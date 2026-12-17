@@ -1,28 +1,114 @@
 {% extends 'base_gestion.html' %}
-{% block title %}Citas - Gestión{% endblock %}
-{% block page_title %}Citas{% endblock %}
+{% block title %}Gestión de Citas - RG Beauty{% endblock %}
+{% block page_title %}Gestión de Citas{% endblock %}
+
 {% block content %}
-<form method="GET" class="admin-toolbar">
-    <input type="text" name="q" value="{{ q }}" placeholder="Buscar por cliente, profesional o ID..." class="form-input flex-input">
-    <select name="estado" class="form-input">
-        <option value="">Todos los estados</option>
-        {% for key, label in estados %}
-        <option value="{{ key }}" {% if estado == key %}selected{% endif %}>{{ label }}</option>
-        {% endfor %}
-    </select>
-    <button type="submit" class="btn btn-secondary">Buscar</button>
-    {% if q or estado %}<a href="{% url 'gestion_citas' %}" class="btn btn-ghost">Limpiar</a>{% endif %}
-</form>
-
 <div class="agenda-card">
-    {% include 'gestion/_tabla_citas.html' with citas=page_obj %}
-</div>
+    <div class="agenda-toolbar">
+        <form method="get" class="search-bar-card" style="border: none; padding: 0; margin: 0; background: transparent;">
+            <div class="flex-row-wrap">
+                <input type="text" name="q" value="{{ q }}" placeholder="Buscar por cliente, profesional o ID..." class="form-input flex-input">
+                
+                <select name="estado" class="form-input">
+                    <option value="">Todos los estados</option>
+                    {% for key, label in estados %}
+                    <option value="{{ key }}" {% if estado == key %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
 
-{% if page_obj.has_other_pages %}
-<div class="pagination">
-    {% if page_obj.has_previous %}<a href="?page={{ page_obj.previous_page_number }}{% if q %}&q={{ q }}{% endif %}{% if estado %}&estado={{ estado }}{% endif %}" class="btn btn-secondary btn-sm">← Anterior</a>{% endif %}
-    <span class="page-info">Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
-    {% if page_obj.has_next %}<a href="?page={{ page_obj.next_page_number }}{% if q %}&q={{ q }}{% endif %}{% if estado %}&estado={{ estado }}{% endif %}" class="btn btn-secondary btn-sm">Siguiente →</a>{% endif %}
+                <select name="orden" class="form-input">
+                    <option value="id_desc" {% if orden == 'id_desc' %}selected{% endif %}>Más recientes (ID mayor)</option>
+                    <option value="id_asc" {% if orden == 'id_asc' %}selected{% endif %}>Más antiguas (ID menor)</option>
+                    <option value="fecha_cercana" {% if orden == 'fecha_cercana' %}selected{% endif %}>Fecha más cercana</option>
+                    <option value="fecha_lejana" {% if orden == 'fecha_lejana' %}selected{% endif %}>Fecha más lejana</option>
+                </select>
+
+                <button type="submit" class="btn btn-secondary">Buscar</button>
+                {% if q or estado %}
+                <a href="{% url 'gestion_citas' %}" class="btn btn-ghost">Limpiar</a>
+                {% endif %}
+            </div>
+        </form>
+    </div>
+
+    <div class="table-responsive">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Cliente</th>
+                    <th>Profesional</th>
+                    <th>Fecha y Hora</th>
+                    <th>Estado</th>
+                    <th>Pago</th>
+                    <th>Acciones</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for cita in page_obj %}
+                <tr>
+                    <td>#{{ cita.id }}</td>
+                    <td>{{ cita.cliente.get_full_name|default:cita.cliente.email }}</td>
+                    <td>{{ cita.empleado.get_full_name|default:cita.empleado.username }}</td>
+                    <td>{{ cita.fecha_hora_cita|date:"d/m/Y H:i" }}</td>
+                    <td>
+                        <span class="status-badge {% if cita.estado == 'confirmada' %}status-confirmed{% else %}status-pending{% endif %}">
+                            {{ cita.get_estado_display }}
+                        </span>
+                    </td>
+                    <td>
+                        {% if cita.saldo_pendiente > 0 %}
+                            <strong style="color: var(--danger);">Pendiente</strong><br>
+                            <small>Abono: ${{ cita.monto_abono|floatformat:"0" }}</small><br>
+                            <small>Falta: ${{ cita.saldo_pendiente|floatformat:"0" }}</small>
+                        {% else %}
+                            <strong style="color: var(--green);">Pagado 100%</strong><br>
+                            <small>Total: ${{ cita.total_servicios|floatformat:"0" }}</small>
+                        {% endif %}
+                    </td>
+                    <td>
+                        <div class="action-form">
+                            {% if cita.estado == 'pendiente' or cita.estado == 'confirmada' %}
+                            <form method="POST" action="{% url 'admin_cambiar_estado' cita.id %}" style="display: inline;">
+                                {% csrf_token %}
+                                <input type="hidden" name="estado" value="completada">
+                                <button type="submit" class="btn btn-sm btn-action-complete" title="Marcar como completada">✅</button>
+                            </form>
+                            <form method="POST" action="{% url 'admin_cambiar_estado' cita.id %}" style="display: inline;">
+                                {% csrf_token %}
+                                <input type="hidden" name="estado" value="no_asistio">
+                                <button type="submit" class="btn btn-sm btn-action-no-show" title="Marcar como no asistió">❌</button>
+                            </form>
+                            <form method="POST" action="{% url 'admin_cambiar_estado' cita.id %}" style="display: inline;">
+                                {% csrf_token %}
+                                <input type="hidden" name="estado" value="cancelada">
+                                <button type="submit" class="btn btn-sm btn-action-cancel" title="Cancelar cita">🚫</button>
+                            </form>
+                            {% endif %}
+                            {% if cita.estado == 'completada' or cita.estado == 'cancelada' or cita.estado == 'no_asistio' %}
+                            {% endif %}
+                        </div>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="7" class="empty-state-table">No hay citas que coincidan con la búsqueda.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    {% if page_obj.has_other_pages %}
+    <div class="pagination" style="padding: 16px; justify-content: center;">
+        {% if page_obj.has_previous %}
+            <a href="?{% if q %}q={{ q }}&{% endif %}{% if estado %}estado={{ estado }}&{% endif %}{% if orden %}orden={{ orden }}&{% endif %}page={{ page_obj.previous_page_number }}" class="btn btn-secondary btn-sm">← Anterior</a>
+        {% endif %}
+        <span class="page-info">Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
+        {% if page_obj.has_next %}
+            <a href="?{% if q %}q={{ q }}&{% endif %}{% if estado %}estado={{ estado }}&{% endif %}{% if orden %}orden={{ orden }}&{% endif %}page={{ page_obj.next_page_number }}" class="btn btn-secondary btn-sm">Siguiente →</a>
+        {% endif %}
+    </div>
+    {% endif %}
 </div>
-{% endif %}
 {% endblock %}

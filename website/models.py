@@ -259,7 +259,7 @@ class Cita(models.Model):
     class Meta:
         verbose_name = "Cita"
         verbose_name_plural = "Citas"
-        ordering = ['-fecha_hora_cita']
+        ordering = ['-id']
 
     def __str__(self):
         return f"Cita #{self.id} - {self.cliente.get_full_name()} con {self.empleado.get_full_name()} ({self.fecha_hora_cita.strftime('%d/%m/%Y %H:%M')})"

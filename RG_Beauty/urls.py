@@ -43,6 +43,7 @@ urlpatterns = [
     path('mis-citas/<int:pk>/', views.detalle_cita, name='detalle_cita'),
     path('mis-citas/<int:pk>/editar/', views.editar_cita, name='editar_cita'),
     path('mis-citas/<int:pk>/eliminar/', views.eliminar_cita, name='eliminar_cita'),
+    path('mis-citas/<int:pk>/pagar/', views.pagar_saldo_cita, name='pagar_saldo_cita'),
     path('api/verificar-disponibilidad/<int:servicio_id>/<int:empleado_id>/', views.api_verificar_disponibilidad, name='api_verificar_disponibilidad'),
     # Mi Cuenta
     path('cuenta/', views.cuenta, name='cuenta'),
@@ -52,6 +53,7 @@ urlpatterns = [
     # ============ PANEL DE GESTIÓN (ADMIN) ============
     # Dashboard 
     path('admin-panel/', views.admin_dashboard, name='admin_dashboard'),
+    path('admin-panel/ocultar-citas/', views.admin_ocultar_citas_masivo, name='admin_ocultar_citas_masivo'),
 
     # --- Citas: listado completo con filtros ---
     path('gestion/citas/', views.gestion_citas, name='gestion_citas'),
@@ -96,10 +98,9 @@ urlpatterns = [
 
     # --- Pagos ---
     path('gestion/pagos/', views.gestion_pagos, name='gestion_pagos'),
-    # NUEVAS RUTAS
-    path('gestion/pagos-completados/', views.gestion_pagos_completados, name='gestion_pagos_completados'),
-    path('gestion/pagos-completados/<int:cita_id>/saldo/', views.registrar_pago_saldo, name='registrar_pago_saldo'),
 ]    
+
+handler404 = views.redirect_404
 
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

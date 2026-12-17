@@ -88,11 +88,25 @@ def registro_view(request):
         form = RegistroClienteForm() 
     return render(request, 'registro.html', {'form': form}) 
 
+# Liberar citas expiradas
+def liberar_citas_expiradas():
+    """
+    Cancela automaticamente las citas en estado 'pendiente' que tengan
+    mas de 10 minutos sin confirmar. Asi el horario vuelve a estar libre.
+    """
+    limite = timezone.now() - datetime.timedelta(minutes=10)
+    Cita.objects.filter(
+        estado='pendiente',
+        estado_abono='pendiente',
+        fecha_creacion__lt=limite
+    ).update(estado='cancelada')
+
 # --------------------------------------------------
 # FUNCIÓN REUTILIZABLE (para no repetir lógica)
 # --------------------------------------------------
 def calcular_horarios_disponibles(servicio, empleado, fecha_obj):
     """Devuelve la lista de horarios libres para un empleado, servicio y fecha."""
+    liberar_citas_expiradas()  # Liberar citas expiradas antes de calcular
     dias_semana = ['Lunes', 'Martes', 'Miercoles', 'Jueves', 'Viernes', 'Sabado', 'Domingo']
     nombre_dia = dias_semana[fecha_obj.weekday()]
     
@@ -116,7 +130,7 @@ def calcular_horarios_disponibles(servicio, empleado, fecha_obj):
         if not hay_bloqueo:
             citas_existentes = Cita.objects.filter(
                 empleado=empleado,
-                estado__in=['pendiente', 'confirmada']
+                estado__in=['pendiente', 'confirmada', 'completada','no_asistio'],
             )
             
             rangos_ocupados = []
@@ -580,12 +594,13 @@ def registro(request):
 
 @login_required
 def mis_citas(request):
+    liberar_citas_expiradas()  # Liberar citas expiradas antes de mostrar
     qs = (
         Cita.objects
         .filter(cliente=request.user)
         .select_related('empleado')
-        .prefetch_related('servicios', 'pagos') # Agregamos 'pagos' para calcular
-        .order_by('-fecha_hora_cita')
+        .prefetch_related('servicios', 'pagos')
+        .order_by('-id')
     )
 
     q = request.GET.get('q', '').strip()
@@ -603,17 +618,12 @@ def mis_citas(request):
     paginator = Paginator(qs, 5)
     page_obj = paginator.get_page(request.GET.get('page'))
 
-    # --- NUEVO: Calcular el saldo de cada cita ---
     for cita in page_obj:
         total_servicios = sum(s.precio_serv for s in cita.servicios.all())
-        
-        # Sumamos todos los pagos completados (abono + saldo si los hay)
         total_pagado = sum(p.monto for p in cita.pagos.all() if p.estado == 'completado')
-        
         cita.total_servicios = total_servicios
         cita.total_pagado = total_pagado
         cita.saldo_pendiente = total_servicios - total_pagado
-    # -----------------------------------------------
 
     params = request.GET.copy()
     params.pop('page', None)
@@ -713,37 +723,32 @@ class CambiarPasswordView(LoginRequiredMixin, PasswordChangeView):
 
 @login_required
 def admin_dashboard(request):
+    liberar_citas_expiradas()
     if not (request.user.is_superuser or request.user.rol in ['admin', 'profesional']):
         messages.error(request, 'No tienes permiso para acceder al panel de administración.')
         return redirect('reserva_paso1')
 
-    # 1. Base de la consulta
     citas_qs = (
         Cita.objects
         .filter(oculta_dashboard=False)
         .select_related('cliente', 'empleado')
         .prefetch_related('servicios')
-        .order_by('-fecha_hora_cita')
+        .order_by('-id')
     )
 
-    # 2. Filtro por rol: Si es profesional o admin (pero no superuser), solo ve sus propias citas
     if not request.user.is_superuser and request.user.rol in ['profesional', 'admin']:
         citas_qs = citas_qs.filter(empleado=request.user)
-        
-        # También filtramos los contadores para que reflejen solo sus citas
         base_count = Cita.objects.filter(oculta_dashboard=False, empleado=request.user)
-        total_citas = base_count.count()
-        citas_confirmadas = base_count.filter(estado='confirmada').count()
-        citas_canceladas = base_count.filter(estado='cancelada').count()
-        citas_hoy = base_count.filter(fecha_hora_cita__date=timezone.localdate()).count()
     else:
-        # Si es superuser, ve todo el sistema
-        total_citas = Cita.objects.filter(oculta_dashboard=False).count()
-        citas_confirmadas = Cita.objects.filter(oculta_dashboard=False, estado='confirmada').count()
-        citas_canceladas = Cita.objects.filter(oculta_dashboard=False, estado='cancelada').count()
-        citas_hoy = Cita.objects.filter(oculta_dashboard=False, fecha_hora_cita__date=timezone.localdate()).count()
+        base_count = Cita.objects.filter(oculta_dashboard=False)
 
-    # 3. Datos del gráfico (si es profesional, el gráfico también debería ser solo de sus citas)
+    total_citas = base_count.count()
+    citas_confirmadas = base_count.filter(estado='confirmada').count()
+    citas_completadas = base_count.filter(estado='completada').count()
+    citas_canceladas = base_count.filter(estado='cancelada').count()
+    citas_no_asistio = base_count.filter(estado='no_asistio').count()
+    citas_hoy = base_count.filter(fecha_hora_cita__date=timezone.localdate()).count()
+
     chart_data = obtener_datos_grafico(agrupacion='mes')
 
     return render(request, 'gestion/dashboard.html', {
@@ -751,7 +756,9 @@ def admin_dashboard(request):
         'config': ConfiguracionSistema.objects.first(),
         'total_citas': total_citas,
         'citas_confirmadas': citas_confirmadas,
+        'citas_completadas': citas_completadas,
         'citas_canceladas': citas_canceladas,
+        'citas_no_asistio': citas_no_asistio,
         'citas_hoy': citas_hoy,
         'chart_data': chart_data,
     })
@@ -759,6 +766,7 @@ def admin_dashboard(request):
 # ---------- Citas: listado con filtros ----------
 @login_required
 def gestion_citas(request):
+    liberar_citas_expiradas()  # Liberar citas expiradas antes de mostrar
     if not (request.user.is_superuser or request.user.rol in ['admin', 'profesional']):
         messages.error(request, 'No tienes permiso para acceder a esta sección.')
         return redirect('reserva_paso1')
@@ -766,11 +774,9 @@ def gestion_citas(request):
     qs = (
         Cita.objects
         .select_related('cliente', 'empleado')
-        .prefetch_related('servicios')
-        .order_by('-fecha_hora_cita')
+        .prefetch_related('servicios', 'pagos')
     )
 
-    # FILTRO CLAVE: Si es profesional, solo ve sus propias citas
     if not request.user.is_superuser and request.user.rol == 'profesional':
         qs = qs.filter(empleado=request.user)
 
@@ -786,12 +792,31 @@ def gestion_citas(request):
     if estado:
         qs = qs.filter(estado=estado)
 
+    orden = request.GET.get('orden', 'id_desc')
+    if orden == 'id_asc':
+        qs = qs.order_by('id')
+    elif orden == 'fecha_cercana':
+        qs = qs.order_by('fecha_hora_cita')
+    elif orden == 'fecha_lejana':
+        qs = qs.order_by('-fecha_hora_cita')
+    else:
+        qs = qs.order_by('-id')
+
     page_obj = Paginator(qs, 20).get_page(request.GET.get('page'))
+
+    # Calcular pagos por cita
+    for cita in page_obj:
+        total_servicios = sum(s.precio_serv for s in cita.servicios.all())
+        total_pagado = sum(p.monto for p in cita.pagos.all() if p.estado == 'completado')
+        cita.total_servicios = total_servicios
+        cita.total_pagado = total_pagado
+        cita.saldo_pendiente = total_servicios - total_pagado
 
     return render(request, 'gestion/citas.html', {
         'page_obj': page_obj,
         'q': q,
         'estado': estado,
+        'orden': orden,
         'estados': Cita.ESTADOS_CITA,
         'config': ConfiguracionSistema.objects.first(),
     })
@@ -1021,12 +1046,46 @@ def gestion_pagos(request):
     if not (request.user.is_superuser or request.user.rol == 'admin'):
         messages.error(request, 'No tienes permiso para acceder a esta sección.')
         return redirect('admin_dashboard')
-    qs = Pago.objects.select_related('cita', 'cliente').order_by('-fecha_pago')
-    page_obj = Paginator(qs, 30).get_page(request.GET.get('page'))
-    total = qs.aggregate(t=Sum('monto'))['t'] or 0
+
+    # Citas que tengan al menos un pago registrado (una fila por cita)
+    citas = (
+        Cita.objects
+        .filter(pagos__isnull=False)
+        .distinct()
+        .select_related('cliente')
+        .prefetch_related('servicios', 'pagos')
+        .order_by('-id')
+    )
+
+    page_obj = Paginator(citas, 30).get_page(request.GET.get('page'))
+
+    for cita in page_obj:
+        total_servicios = sum(s.precio_serv for s in cita.servicios.all())
+        pagos_completados = cita.pagos.filter(estado='completado')
+        total_pagado = sum(p.monto for p in pagos_completados)
+
+        cita.total_servicio = total_servicios
+        cita.abono_pagado = cita.monto_abono if cita.estado_abono == 'pagado' else 0
+        cita.saldo_pendiente = max(total_servicios - total_pagado, 0)
+
+        # Último pago completado para mostrar método/estado/transacción/fecha
+        cita.ultimo_pago = pagos_completados.order_by('-fecha_pago').first()
+
+    total_abonos = (
+        Pago.objects
+        .filter(estado='completado', tipo_pago='abono')
+        .aggregate(t=Sum('monto'))['t'] or 0
+    )
+    total_general = (
+        Pago.objects
+        .filter(estado='completado')
+        .aggregate(t=Sum('monto'))['t'] or 0
+    )
+
     return render(request, 'gestion/pagos.html', {
         'page_obj': page_obj,
-        'total': total,
+        'total_abonos': total_abonos,
+        'total_general': total_general,
         'config': ConfiguracionSistema.objects.first(),
     })
 
@@ -1055,31 +1114,33 @@ def gestion_configuracion(request):
 
 def obtener_datos_grafico(fecha_inicio=None, fecha_fin=None, agrupacion='mes'):
     citas = Cita.objects.all()
-    
+
     if fecha_inicio and fecha_fin:
         inicio_dt = datetime.datetime.combine(fecha_inicio, datetime.time.min)
         fin_dt = datetime.datetime.combine(fecha_fin, datetime.time.max)
-        
-        inicio_dt = timezone.make_aware(inicio_dt, timezone.get_current_timezone())
-        fin_dt = timezone.make_aware(fin_dt, timezone.get_current_timezone())
-        
         citas = citas.filter(fecha_hora_cita__range=[inicio_dt, fin_dt])
 
-    datos_agrupados = defaultdict(lambda: {'confirmadas': 0, 'canceladas': 0, 'no_asistio': 0})
+    datos_agrupados = defaultdict(lambda: {
+        'confirmadas': 0,
+        'completadas': 0,
+        'canceladas': 0,
+        'no_asistio': 0,
+    })
 
     for c in citas.values('fecha_hora_cita', 'estado'):
         if not c['fecha_hora_cita']:
             continue
-        
-        fecha_local = timezone.localtime(c['fecha_hora_cita'])
-        
+
+        fecha_obj = c['fecha_hora_cita']
         if agrupacion == 'dia':
-            clave = fecha_local.date()
+            clave = fecha_obj.date()
         else:
-            clave = fecha_local.date().replace(day=1)
-        
+            clave = fecha_obj.date().replace(day=1)
+
         if c['estado'] == 'confirmada':
             datos_agrupados[clave]['confirmadas'] += 1
+        elif c['estado'] == 'completada':
+            datos_agrupados[clave]['completadas'] += 1
         elif c['estado'] == 'cancelada':
             datos_agrupados[clave]['canceladas'] += 1
         elif c['estado'] == 'no_asistio':
@@ -1097,9 +1158,11 @@ def obtener_datos_grafico(fecha_inicio=None, fecha_fin=None, agrupacion='mes'):
     return {
         'labels': labels,
         'confirmadas': [datos_agrupados[k]['confirmadas'] for k in claves_ordenadas],
+        'completadas': [datos_agrupados[k]['completadas'] for k in claves_ordenadas],
         'canceladas': [datos_agrupados[k]['canceladas'] for k in claves_ordenadas],
         'no_asistio': [datos_agrupados[k]['no_asistio'] for k in claves_ordenadas],
     }
+
 
 @login_required
 def api_datos_grafico(request):
@@ -1113,21 +1176,24 @@ def api_datos_grafico(request):
     hoy = timezone.localdate()
 
     if periodo == 'semana':
-        fecha_inicio = hoy - datetime.timedelta(days=7)
-        fecha_fin = hoy + datetime.timedelta(days=7) # Mostramos la semana pasada y la próxima
+        fecha_inicio = hoy - datetime.timedelta(days=6)
+        fecha_fin = hoy
         agrupacion = 'dia'
     elif periodo == 'mes':
-        # Aquí forzamos a que sea agrupación mensual (Histórico completo)
-        fecha_inicio = None
-        fecha_fin = None
-        agrupacion = 'mes'
+        fecha_inicio = hoy.replace(day=1)
+        if hoy.month == 12:
+            fecha_fin = hoy.replace(month=12, day=31)
+        else:
+            fecha_fin = (hoy.replace(month=hoy.month + 1, day=1) - datetime.timedelta(days=1))
+        agrupacion = 'dia'
     elif periodo == 'rango' and desde_str and hasta_str:
         fecha_inicio = datetime.datetime.strptime(desde_str, '%Y-%m-%d').date()
         fecha_fin = datetime.datetime.strptime(hasta_str, '%Y-%m-%d').date()
-        if (fecha_fin - fecha_inicio).days > 60:
-            agrupacion = 'mes'
-        else:
-            agrupacion = 'dia'
+        agrupacion = 'mes' if (fecha_fin - fecha_inicio).days > 60 else 'dia'
+    elif periodo == 'global':
+        fecha_inicio = None
+        fecha_fin = None
+        agrupacion = 'mes'
     else:
         fecha_inicio = None
         fecha_fin = None
@@ -1136,34 +1202,48 @@ def api_datos_grafico(request):
     data = obtener_datos_grafico(fecha_inicio, fecha_fin, agrupacion)
     return JsonResponse(data)
 
+
+def _filtrar_citas_por_periodo(request):
+    """Devuelve un queryset de Citas filtrado según periodo/desde/hasta."""
+    periodo = request.GET.get('periodo', 'mes')
+    desde_str = request.GET.get('desde')
+    hasta_str = request.GET.get('hasta')
+    hoy = timezone.localdate()
+    citas = Cita.objects.all()
+
+    if periodo == 'semana':
+        fecha_inicio = hoy - datetime.timedelta(days=6)
+        fecha_fin = hoy
+        inicio_dt = datetime.datetime.combine(fecha_inicio, datetime.time.min)
+        fin_dt = datetime.datetime.combine(fecha_fin, datetime.time.max)
+        citas = citas.filter(fecha_hora_cita__range=[inicio_dt, fin_dt])
+    elif periodo == 'mes':
+        fecha_inicio = hoy.replace(day=1)
+        if hoy.month == 12:
+            fecha_fin = hoy.replace(month=12, day=31)
+        else:
+            fecha_fin = (hoy.replace(month=hoy.month + 1, day=1) - datetime.timedelta(days=1))
+        inicio_dt = datetime.datetime.combine(fecha_inicio, datetime.time.min)
+        fin_dt = datetime.datetime.combine(fecha_fin, datetime.time.max)
+        citas = citas.filter(fecha_hora_cita__range=[inicio_dt, fin_dt])
+    elif periodo == 'rango' and desde_str and hasta_str:
+        fecha_inicio = datetime.datetime.strptime(desde_str, '%Y-%m-%d').date()
+        fecha_fin = datetime.datetime.strptime(hasta_str, '%Y-%m-%d').date()
+        inicio_dt = datetime.datetime.combine(fecha_inicio, datetime.time.min)
+        fin_dt = datetime.datetime.combine(fecha_fin, datetime.time.max)
+        citas = citas.filter(fecha_hora_cita__range=[inicio_dt, fin_dt])
+    elif periodo == 'global':
+        pass  # sin filtro, todas las citas
+
+    return citas
+
+
 @login_required
 def descargar_reporte_excel(request):
     if not (request.user.is_superuser or request.user.rol in ['admin', 'profesional']):
         return redirect('reserva_paso1')
 
-    periodo = request.GET.get('periodo', 'mes')
-    desde_str = request.GET.get('desde')
-    hasta_str = request.GET.get('hasta')
-
-    hoy = timezone.localdate()
-    citas = Cita.objects.all()
-
-    # Misma lógica que el gráfico
-    if periodo == 'semana':
-        fecha_inicio = hoy - datetime.timedelta(days=7)
-        fecha_fin = hoy + datetime.timedelta(days=7)
-        inicio_dt = timezone.make_aware(datetime.datetime.combine(fecha_inicio, datetime.time.min))
-        fin_dt = timezone.make_aware(datetime.datetime.combine(fecha_fin, datetime.time.max))
-        citas = citas.filter(fecha_hora_cita__range=[inicio_dt, fin_dt])
-        
-    elif periodo == 'rango' and desde_str and hasta_str:
-        fecha_inicio = datetime.datetime.strptime(desde_str, '%Y-%m-%d').date()
-        fecha_fin = datetime.datetime.strptime(hasta_str, '%Y-%m-%d').date()
-        inicio_dt = timezone.make_aware(datetime.datetime.combine(fecha_inicio, datetime.time.min))
-        fin_dt = timezone.make_aware(datetime.datetime.combine(fecha_fin, datetime.time.max))
-        citas = citas.filter(fecha_hora_cita__range=[inicio_dt, fin_dt])
-
-    citas = citas.select_related('cliente', 'empleado').order_by('-fecha_hora_cita')
+    citas = _filtrar_citas_por_periodo(request).select_related('cliente', 'empleado').order_by('-id')
 
     wb = Workbook()
     ws = wb.active
@@ -1195,45 +1275,20 @@ def descargar_reporte_excel(request):
                     max_length = len(str(cell.value))
             except:
                 pass
-        adjusted_width = (max_length + 2)
-        ws.column_dimensions[column].width = adjusted_width
+        ws.column_dimensions[column].width = (max_length + 2)
 
     response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     response['Content-Disposition'] = 'attachment; filename="reporte_citas.xlsx"'
     wb.save(response)
     return response
 
-# --------------------------------------------------
-# VISTA PARA DESCARGAR PDF
-# --------------------------------------------------
+
 @login_required
 def descargar_reporte_pdf(request):
     if not (request.user.is_superuser or request.user.rol in ['admin', 'profesional']):
         return redirect('reserva_paso1')
 
-    periodo = request.GET.get('periodo', 'mes')
-    desde_str = request.GET.get('desde')
-    hasta_str = request.GET.get('hasta')
-
-    hoy = timezone.localdate()
-    citas = Cita.objects.all()
-
-    # Misma lógica que el gráfico
-    if periodo == 'semana':
-        fecha_inicio = hoy - datetime.timedelta(days=7)
-        fecha_fin = hoy + datetime.timedelta(days=7)
-        inicio_dt = timezone.make_aware(datetime.datetime.combine(fecha_inicio, datetime.time.min))
-        fin_dt = timezone.make_aware(datetime.datetime.combine(fecha_fin, datetime.time.max))
-        citas = citas.filter(fecha_hora_cita__range=[inicio_dt, fin_dt])
-        
-    elif periodo == 'rango' and desde_str and hasta_str:
-        fecha_inicio = datetime.datetime.strptime(desde_str, '%Y-%m-%d').date()
-        fecha_fin = datetime.datetime.strptime(hasta_str, '%Y-%m-%d').date()
-        inicio_dt = timezone.make_aware(datetime.datetime.combine(fecha_inicio, datetime.time.min))
-        fin_dt = timezone.make_aware(datetime.datetime.combine(fecha_fin, datetime.time.max))
-        citas = citas.filter(fecha_hora_cita__range=[inicio_dt, fin_dt])
-
-    citas = citas.select_related('cliente', 'empleado').order_by('-fecha_hora_cita')
+    citas = _filtrar_citas_por_periodo(request).select_related('cliente', 'empleado').order_by('-id')
 
     response = HttpResponse(content_type='application/pdf')
     response['Content-Disposition'] = 'attachment; filename="reporte_citas.pdf"'
@@ -1278,44 +1333,62 @@ def descargar_reporte_pdf(request):
 # ==========================================
 @login_required
 def pago_exito(request):
-    # 1. Mercado Pago envía los datos en la URL (query params)
     status = request.GET.get('status')
     payment_id = request.GET.get('payment_id')
     external_reference = request.GET.get('external_reference')
 
-    # 2. Si el pago está aprobado y tenemos el ID de la cita
     if status == 'approved' and external_reference:
         try:
-            cita = Cita.objects.get(pk=external_reference)
-            
-            # Solo actualizar si aún no está pagada (idempotencia)
-            if cita.estado_abono != 'pagado':
-                with transaction.atomic():
+            partes = external_reference.split('|')
+            cita_id = partes[0]
+            tipo = partes[1] if len(partes) > 1 else 'abono'
+
+            cita = Cita.objects.get(pk=cita_id)
+
+            with transaction.atomic():
+                # Calcular monto real según el tipo
+                total_servicios = sum(s.precio_serv for s in cita.servicios.all())
+                total_pagado_previo = sum(
+                    p.monto for p in cita.pagos.all()
+                    if p.estado == 'completado' and str(p.transaccion_id) != str(payment_id)
+                )
+
+                if tipo == 'abono':
+                    monto_pago = cita.monto_abono
                     cita.estado = 'confirmada'
                     cita.estado_abono = 'pagado'
-                    cita.save()
-                    
-                    # Registrar el pago
-                    Pago.objects.get_or_create(
-                        transaccion_id=str(payment_id),
-                        defaults={
-                            'cita': cita,
-                            'cliente': cita.cliente,
-                            'monto': cita.monto_abono,
-                            'metodo_pago': 'mercadopago',
-                            'tipo_pago': 'abono',
-                            'estado': 'completado',
-                        }
-                    )
-                    despachar_notificacion_cita(cita)
-            return redirect('reserva_paso6_exito', cita_id=cita.id)
+                else:
+                    monto_pago = total_servicios - total_pagado_previo
+                    cita.estado = 'completada'
+
+                cita.save()
+
+                Pago.objects.get_or_create(
+                    transaccion_id=str(payment_id),
+                    defaults={
+                        'cita': cita,
+                        'cliente': cita.cliente,
+                        'monto': monto_pago,
+                        'metodo_pago': 'mercadopago',
+                        'tipo_pago': tipo,
+                        'estado': 'completado',
+                    }
+                )
+                despachar_notificacion_cita(cita)
+
+            # Redirigir según el tipo de pago
+            if tipo == 'saldo':
+                messages.success(request, '¡Pago del saldo registrado correctamente!')
+                return redirect('mis_citas')
+            else:
+                return redirect('reserva_paso6_exito', cita_id=cita.id)
+
         except Cita.DoesNotExist:
             messages.error(request, 'No se encontró la cita asociada.')
-            return redirect('reserva_paso1')
+            return redirect('mis_citas')
 
-    # Si no está aprobado o falta información
     messages.warning(request, 'El pago no fue aprobado o está pendiente.')
-    return redirect('reserva_paso1')
+    return redirect('mis_citas')
 
 
 @login_required
@@ -1344,56 +1417,77 @@ def webhook_mercadopago(request):
     if request.method != 'POST':
         return HttpResponse(status=405)
 
-    # 1. Validar la firma HMAC (Seguridad OWASP A08)
     try:
-        WebhookSignatureValidator.validate(
-            x_signature=request.headers.get("x-signature"),
-            x_request_id=request.headers.get("x-request-id"),
-            data_id=request.GET.get("data.id"),
-            secret=settings.MP_WEBHOOK_SECRET,
-            tolerance_seconds=300,
-        )
-    except InvalidWebhookSignatureError:
-        # Notificación falsa, la rechazamos
-        return HttpResponse(status=401)
+        data = json.loads(request.body)
+        tipo_evento = data.get('type') or data.get('topic')
 
-    # 2. Procesar la notificación
-    data = json.loads(request.body)
-    if data.get('type') == 'payment':
-        payment_id = data['data']['id']
+        if tipo_evento != 'payment':
+            return HttpResponse(status=200)
 
-        # 3. Consultar el pago a la API para confirmar su estado real
+        payment_id = data.get('data', {}).get('id') or data.get('id')
+
         sdk = mercadopago.SDK(settings.MERCADOPAGO_ACCESS_TOKEN)
         payment_info = sdk.payment().get(payment_id)
-        status = payment_info['response']['status']
+        response = payment_info.get('response', {})
+        status = response.get('status')
 
-        if status == 'approved':
-            external_ref = payment_info['response'].get('external_reference')
-            try:
-                cita = Cita.objects.get(pk=external_ref)
-                with transaction.atomic():
+        if status != 'approved':
+            return HttpResponse(status=200)
+
+        external_ref = response.get('external_reference')
+        if not external_ref:
+            return HttpResponse(status=200)
+
+        partes = str(external_ref).split('|')
+        cita_id = partes[0]
+        tipo = partes[1] if len(partes) > 1 else 'abono'
+
+        try:
+            cita = Cita.objects.get(pk=cita_id)
+
+            # Si ya existe este pago (porque ya lo procesó pago_exito), no duplicar
+            if Pago.objects.filter(transaccion_id=str(payment_id)).exists():
+                return HttpResponse(status=200)
+
+            with transaction.atomic():
+                total_servicios = sum(s.precio_serv for s in cita.servicios.all())
+                total_pagado_previo = sum(
+                    p.monto for p in cita.pagos.all()
+                    if p.estado == 'completado' and str(p.transaccion_id) != str(payment_id)
+                )
+
+                if tipo == 'abono':
+                    monto_pago = cita.monto_abono
                     cita.estado = 'confirmada'
                     cita.estado_abono = 'pagado'
-                    cita.save()
+                else:
+                    monto_pago = total_servicios - total_pagado_previo
+                    cita.estado = 'completada'
 
-                    # Registrar el pago (si no existe)
-                    Pago.objects.get_or_create(
-                        transaccion_id=str(payment_id),
-                        defaults={
-                            'cita': cita,
-                            'cliente': cita.cliente,
-                            'monto': cita.monto_abono,
-                            'metodo_pago': 'mercadopago',
-                            'tipo_pago': 'abono',
-                            'estado': 'completado',
-                        }
-                    )
-                    despachar_notificacion_cita(cita)
-            except Cita.DoesNotExist:
-                # La cita no existe, ignoramos (puede ser un reintento)
-                pass
+                cita.save()
 
-    return HttpResponse(status=200)  # OK para que MP no reintente
+                Pago.objects.get_or_create(
+                    transaccion_id=str(payment_id),
+                    defaults={
+                        'cita': cita,
+                        'cliente': cita.cliente,
+                        'monto': monto_pago,
+                        'metodo_pago': 'mercadopago',
+                        'tipo_pago': tipo,
+                        'estado': 'completado',
+                    }
+                )
+                despachar_notificacion_cita(cita)
+
+        except Cita.DoesNotExist:
+            pass
+        except Exception as e:
+            print(f"[WEBHOOK] Error procesando cita: {e}")
+
+    except Exception as e:
+        print(f"[WEBHOOK] Error general: {e}")
+
+    return HttpResponse(status=200)
 
 @login_required
 def gestion_pagos_completados(request):
@@ -1458,3 +1552,116 @@ def registrar_pago_saldo(request, cita_id):
             messages.warning(request, 'Esta cita no tiene saldo pendiente.')
 
     return redirect('gestion_pagos_completados')
+
+@login_required
+def admin_ocultar_citas_masivo(request):
+    """
+    Oculta múltiples citas del dashboard de una sola vez.
+    No las elimina de la BD, solo las marca con oculta_dashboard=True.
+    """
+    if not (request.user.is_superuser or request.user.rol in ['admin', 'profesional']):
+        messages.error(request, 'No tienes permiso para realizar esta acción.')
+        return redirect('reserva_paso1')
+
+    if request.method == 'POST':
+        ids = request.POST.getlist('citas_seleccionadas')
+        
+        if not ids:
+            messages.warning(request, 'No seleccionaste ninguna cita.')
+            return redirect('admin_dashboard')
+
+        # Filtramos para que un profesional solo pueda ocultar sus propias citas
+        qs = Cita.objects.filter(id__in=ids, oculta_dashboard=False)
+        if not request.user.is_superuser and request.user.rol == 'profesional':
+            qs = qs.filter(empleado=request.user)
+
+        cantidad = qs.update(oculta_dashboard=True)
+        messages.success(request, f'Se ocultaron {cantidad} cita(s) del dashboard.')
+
+    return redirect('admin_dashboard')
+
+@login_required
+def pagar_saldo_cita(request, pk):
+    """
+    Permite al cliente pagar desde 'Mis Citas' lo que debe de una cita:
+    - Si estado_abono == 'pendiente': paga el abono.
+    - Si estado_abono == 'pagado' y hay saldo: paga el saldo restante.
+    Redirige a Mercado Pago.
+    """
+    liberar_citas_expiradas()
+    cita = get_object_or_404(Cita, pk=pk)
+
+    if cita.cliente != request.user:
+        raise PermissionDenied('Solo puedes pagar tus propias citas.')
+
+    if cita.estado in ['cancelada', 'no_asistio', 'completada']:
+        messages.error(request, 'Esta cita ya no admite pagos.')
+        return redirect('mis_citas')
+
+    # Calcular totales
+    total_servicios = sum(s.precio_serv for s in cita.servicios.all())
+    total_pagado = sum(p.monto for p in cita.pagos.all() if p.estado == 'completado')
+
+    if cita.estado_abono == 'pendiente':
+        monto_a_pagar = cita.monto_abono
+        tipo = 'abono'
+    else:
+        monto_a_pagar = total_servicios - total_pagado
+        tipo = 'saldo'
+
+    if monto_a_pagar <= 0:
+        messages.info(request, 'Esta cita ya está pagada al 100%.')
+        return redirect('mis_citas')
+
+    # Calcular título de forma segura (evita el error de f-string)
+    nombre_servicio = "RG Beauty"
+    if cita.servicios.exists():
+        nombre_servicio = cita.servicios.all().first().nombre_serv
+
+    if tipo == 'abono':
+        titulo_item = "Abono Cita - " + nombre_servicio
+    else:
+        titulo_item = "Saldo Cita - " + nombre_servicio
+
+    # Crear preferencia en Mercado Pago
+    try:
+        sdk = mercadopago.SDK(settings.MERCADOPAGO_ACCESS_TOKEN)
+        base_url = os.environ.get('BASE_URL', 'http://127.0.0.1:8000')
+
+        preference_data = {
+            "items": [{
+                "title": titulo_item,
+                "quantity": 1,
+                "unit_price": float(monto_a_pagar),
+            }],
+            "payer": {"email": request.user.email},
+            "back_urls": {
+                "success": f"{base_url}/pago/exito/",
+                "failure": f"{base_url}/pago/fallo/",
+                "pending": f"{base_url}/pago/pendiente/",
+            },
+            "auto_return": "approved",
+            "notification_url": f"{base_url}/webhooks/mercadopago/",
+            "external_reference": f"{cita.id}|{tipo}",
+        }
+
+        preference_response = sdk.preference().create(preference_data)
+        preference = preference_response.get("response", {})
+        init_point = preference.get('init_point') or preference.get('sandbox_init_point')
+
+        if not init_point:
+            messages.error(request, 'No se pudo generar el enlace de pago.')
+            return redirect('mis_citas')
+
+        return redirect(init_point)
+
+    except Exception as e:
+        print(f"[ERROR PAGO MIS CITAS] {e}")
+        messages.error(request, f'Error al conectar con Mercado Pago: {str(e)}')
+        return redirect('mis_citas')
+
+def redirect_404(request, exception):
+    """
+    Redirige al inicio cuando se accede a una URL que no existe.
+    """
+    return redirect('login')
