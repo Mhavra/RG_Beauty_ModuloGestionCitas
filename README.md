@@ -60,7 +60,9 @@ python manage.py runserver
 ## Entorno de pruebas
 (el url que de se remplaza en .env)
 ```bash
-python tunel_pinggy.py  
+
+ngrok http 127.0.0.1:8000 --url https://florist-rebound-shrill.ngrok-free.dev/
+
 ```
 
 Configurar la base de datos en RG_Beauty/settings.py (usuario, contraseña y nombre de la BD en MySQL).
